@@ -1,0 +1,13 @@
+
+Django
+djangorestframework
+django-cors-headers
+psycopg[binary]
+python-dotenv
+Pillow
+
+# AI Agents
+langchain
+langchain-core
+langgraph
+langchain-groq
