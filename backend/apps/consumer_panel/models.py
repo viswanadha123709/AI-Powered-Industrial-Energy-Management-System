@@ -10,7 +10,6 @@ from apps.accounts.models import Customer
 class Device(models.Model):
 
     class Status(models.TextChoices):
-        UNCLAIMED = "unclaimed", "Unclaimed"
         ONLINE = "online", "Online"
         OFFLINE = "offline", "Offline"
         REVOKED = "revoked", "Revoked"
@@ -18,52 +17,25 @@ class Device(models.Model):
     customer = models.ForeignKey(
         Customer,
         on_delete=models.CASCADE,
-        null=True,
-        blank=True,
         related_name="devices"
     )
 
     device_id = models.CharField(max_length=100, unique=True)
     name = models.CharField(max_length=100)
-    firmware_version = models.CharField(max_length=50, blank=True)
+
+    api_key_hash = models.CharField(max_length=255)
 
     status = models.CharField(
         max_length=20,
         choices=Status.choices,
-        default=Status.UNCLAIMED
+        default=Status.OFFLINE
     )
 
-    created_at = models.DateTimeField(auto_now_add=True)
     last_seen_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
         return self.device_id
-
-
-class DeviceCredential(models.Model):
-
-    device = models.OneToOneField(
-        Device,
-        on_delete=models.CASCADE,
-        related_name="credential"
-    )
-
-    password_hash = models.CharField(max_length=255)
-    is_active = models.BooleanField(default=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-
-class DeviceConfiguration(models.Model):
-
-    device = models.OneToOneField(
-        Device,
-        on_delete=models.CASCADE,
-        related_name="configuration"
-    )
-
-    sampling_interval = models.PositiveIntegerField(default=2)
-    is_enabled = models.BooleanField(default=True)
-    updated_at = models.DateTimeField(auto_now=True)
 
 
 class DeviceChannel(models.Model):
@@ -74,24 +46,31 @@ class DeviceChannel(models.Model):
         related_name="channels"
     )
 
+    channel_id = models.CharField(max_length=100)
     channel_number = models.PositiveIntegerField()
     name = models.CharField(max_length=100)
+
+    is_active = models.BooleanField(default=True)
 
     class Meta:
         constraints = [
             models.UniqueConstraint(
+                fields=["device", "channel_id"],
+                name="unique_device_channel_id"
+            ),
+            models.UniqueConstraint(
                 fields=["device", "channel_number"],
-                name="unique_device_channel"
+                name="unique_device_channel_number"
             )
         ]
 
     def __str__(self):
-        return f"{self.device.device_id} - {self.name}"
+        return self.channel_id
 
 
 class Appliance(models.Model):
 
-    class ControlStatus(models.TextChoices):
+    class PowerStatus(models.TextChoices):
         ON = "on", "ON"
         OFF = "off", "OFF"
         UNKNOWN = "unknown", "Unknown"
@@ -102,33 +81,25 @@ class Appliance(models.Model):
         related_name="appliances"
     )
 
-    channel = models.ForeignKey(
+    channel = models.OneToOneField(
         DeviceChannel,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="appliances"
+        on_delete=models.CASCADE,
+        related_name="appliance"
     )
 
     name = models.CharField(max_length=100)
     appliance_type = models.CharField(max_length=100)
 
-    rated_power = models.DecimalField(
-        max_digits=10,
-        decimal_places=2,
-        null=True,
-        blank=True
+    rated_power = models.FloatField(null=True, blank=True)
+
+    is_controllable = models.BooleanField(default=True)
+
+    power_status = models.CharField(
+        max_length=20,
+        choices=PowerStatus.choices,
+        default=PowerStatus.UNKNOWN
     )
 
-    is_controllable = models.BooleanField(default=False)
-
-    control_status = models.CharField(
-        max_length=10,
-        choices=ControlStatus.choices,
-        default=ControlStatus.UNKNOWN
-    )
-
-    last_controlled_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
@@ -143,51 +114,26 @@ class SensorReading(models.Model):
         related_name="readings"
     )
 
-    voltage = models.DecimalField(
-        max_digits=10, decimal_places=2,
-        null=True, blank=True
-    )
+    voltage = models.FloatField(null=True, blank=True)
+    current = models.FloatField(null=True, blank=True)
+    power = models.FloatField(null=True, blank=True)
+    energy = models.FloatField(null=True, blank=True)
+    temperature = models.FloatField(null=True, blank=True)
+    frequency = models.FloatField(null=True, blank=True)
+    power_factor = models.FloatField(null=True, blank=True)
 
-    current = models.DecimalField(
-        max_digits=10, decimal_places=3,
-        null=True, blank=True
-    )
-
-    power = models.DecimalField(
-        max_digits=10, decimal_places=2,
-        null=True, blank=True
-    )
-
-    energy = models.DecimalField(
-        max_digits=12, decimal_places=3,
-        null=True, blank=True
-    )
-
-    temperature = models.DecimalField(
-        max_digits=10, decimal_places=2,
-        null=True, blank=True
-    )
-
-    frequency = models.DecimalField(
-        max_digits=10, decimal_places=2,
-        null=True, blank=True
-    )
-
-    power_factor = models.DecimalField(
-        max_digits=5, decimal_places=3,
-        null=True, blank=True
-    )
+    extra_data = models.JSONField(default=dict, blank=True)
 
     timestamp = models.DateTimeField(default=timezone.now)
     received_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         indexes = [
-            models.Index(fields=["channel", "timestamp"]),
+            models.Index(fields=["channel", "timestamp"])
         ]
 
     def __str__(self):
-        return f"{self.channel} - {self.timestamp}"
+        return f"{self.channel.channel_id} - {self.timestamp}"
 
 
 class ChannelLiveState(models.Model):
@@ -198,44 +144,23 @@ class ChannelLiveState(models.Model):
         related_name="live_state"
     )
 
-    voltage = models.DecimalField(
-        max_digits=10, decimal_places=2,
-        null=True, blank=True
-    )
+    voltage = models.FloatField(null=True, blank=True)
+    current = models.FloatField(null=True, blank=True)
+    power = models.FloatField(null=True, blank=True)
+    energy = models.FloatField(null=True, blank=True)
+    temperature = models.FloatField(null=True, blank=True)
+    frequency = models.FloatField(null=True, blank=True)
+    power_factor = models.FloatField(null=True, blank=True)
 
-    current = models.DecimalField(
-        max_digits=10, decimal_places=3,
-        null=True, blank=True
+    risk_status = models.CharField(
+        max_length=20,
+        default="normal"
     )
-
-    power = models.DecimalField(
-        max_digits=10, decimal_places=2,
-        null=True, blank=True
-    )
-
-    temperature = models.DecimalField(
-        max_digits=10, decimal_places=2,
-        null=True, blank=True
-    )
-
-    avg_voltage = models.DecimalField(
-        max_digits=10, decimal_places=2,
-        null=True, blank=True
-    )
-
-    avg_current = models.DecimalField(
-        max_digits=10, decimal_places=3,
-        null=True, blank=True
-    )
-
-    avg_power = models.DecimalField(
-        max_digits=10, decimal_places=2,
-        null=True, blank=True
-    )
-
-    sample_count = models.PositiveIntegerField(default=0)
 
     updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Live state - {self.channel.channel_id}"
 
 
 class ApplianceThreshold(models.Model):
@@ -243,98 +168,41 @@ class ApplianceThreshold(models.Model):
     appliance = models.OneToOneField(
         Appliance,
         on_delete=models.CASCADE,
-        related_name="thresholds"
+        related_name="threshold"
     )
 
-    min_voltage = models.DecimalField(
-        max_digits=10, decimal_places=2,
-        null=True, blank=True
-    )
+    min_voltage = models.FloatField(null=True, blank=True)
+    max_voltage = models.FloatField(null=True, blank=True)
+    max_current = models.FloatField(null=True, blank=True)
+    max_power = models.FloatField(null=True, blank=True)
+    max_temperature = models.FloatField(null=True, blank=True)
 
-    max_voltage = models.DecimalField(
-        max_digits=10, decimal_places=2,
-        null=True, blank=True
-    )
+    emergency_multiplier = models.FloatField(default=2.0)
 
-    max_current = models.DecimalField(
-        max_digits=10, decimal_places=3,
-        null=True, blank=True
-    )
-
-    max_power = models.DecimalField(
-        max_digits=10, decimal_places=2,
-        null=True, blank=True
-    )
-
-    max_temperature = models.DecimalField(
-        max_digits=10, decimal_places=2,
-        null=True, blank=True
-    )
-
-    emergency_multiplier = models.DecimalField(
-        max_digits=4,
-        decimal_places=2,
-        default=2.00
-    )
+    def __str__(self):
+        return f"Threshold - {self.appliance.name}"
 
 
 class FaultEvent(models.Model):
 
-    class FaultType(models.TextChoices):
-        OVERCURRENT = "overcurrent", "Overcurrent"
-        OVERVOLTAGE = "overvoltage", "Overvoltage"
-        UNDERVOLTAGE = "undervoltage", "Undervoltage"
-        OVERHEATING = "overheating", "Overheating"
-        ABNORMAL_POWER = "abnormal_power", "Abnormal Power"
-        SENSOR_MISSING = "sensor_missing", "Sensor Missing"
-        OTHER = "other", "Other"
-
-    class DetectionMethod(models.TextChoices):
-        RULE_BASED = "rule_based", "Rule Based"
-        ML = "ml", "Machine Learning"
-
     class Status(models.TextChoices):
         OPEN = "open", "Open"
-        INVESTIGATING = "investigating", "Investigating"
         RESOLVED = "resolved", "Resolved"
         FALSE_ALARM = "false_alarm", "False Alarm"
 
-    appliance = models.ForeignKey(
-        Appliance,
+    channel = models.ForeignKey(
+        DeviceChannel,
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="faults"
     )
 
-    channel = models.ForeignKey(
-        DeviceChannel,
-        on_delete=models.CASCADE,
-        related_name="faults"
-    )
+    fault_type = models.CharField(max_length=100)
+    description = models.TextField()
 
-    fault_type = models.CharField(
-        max_length=30,
-        choices=FaultType.choices
-    )
-
-    description = models.TextField(blank=True)
-
-    measured_value = models.DecimalField(
-        max_digits=12, decimal_places=3,
-        null=True, blank=True
-    )
-
-    threshold_value = models.DecimalField(
-        max_digits=12, decimal_places=3,
-        null=True, blank=True
-    )
-
-    detection_method = models.CharField(
-        max_length=20,
-        choices=DetectionMethod.choices,
-        default=DetectionMethod.RULE_BASED
-    )
+    measured_value = models.FloatField(null=True, blank=True)
+    threshold_value = models.FloatField(null=True, blank=True)
 
     status = models.CharField(
         max_length=20,
@@ -344,33 +212,8 @@ class FaultEvent(models.Model):
 
     detected_at = models.DateTimeField(auto_now_add=True)
 
-
-class RiskAssessment(models.Model):
-
-    class RiskLevel(models.TextChoices):
-        LOW = "low", "Low"
-        MEDIUM = "medium", "Medium"
-        HIGH = "high", "High"
-        CRITICAL = "critical", "Critical"
-
-    fault = models.ForeignKey(
-        FaultEvent,
-        on_delete=models.CASCADE,
-        related_name="risk_assessments"
-    )
-
-    risk_score = models.DecimalField(
-        max_digits=5,
-        decimal_places=2
-    )
-
-    risk_level = models.CharField(
-        max_length=10,
-        choices=RiskLevel.choices
-    )
-
-    reason = models.TextField(blank=True)
-    assessed_at = models.DateTimeField(auto_now_add=True)
+    def __str__(self):
+        return self.fault_type
 
 
 class Alert(models.Model):
@@ -389,12 +232,16 @@ class Alert(models.Model):
 
     message = models.TextField()
     is_read = models.BooleanField(default=False)
+
     created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return self.message[:50]
 
 
 class DeviceCommand(models.Model):
 
-    class CommandType(models.TextChoices):
+    class Command(models.TextChoices):
         ON = "on", "ON"
         OFF = "off", "OFF"
 
@@ -410,19 +257,19 @@ class DeviceCommand(models.Model):
         editable=False
     )
 
-    appliance = models.ForeignKey(
-        Appliance,
+    channel = models.ForeignKey(
+        DeviceChannel,
         on_delete=models.CASCADE,
         related_name="commands"
     )
 
     command = models.CharField(
-        max_length=5,
-        choices=CommandType.choices
+        max_length=10,
+        choices=Command.choices
     )
 
     status = models.CharField(
-        max_length=15,
+        max_length=20,
         choices=Status.choices,
         default=Status.PENDING
     )
@@ -432,29 +279,44 @@ class DeviceCommand(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     completed_at = models.DateTimeField(null=True, blank=True)
 
+    def __str__(self):
+        return f"{self.command} - {self.channel.channel_id}"
+
+
+class DailyEnergySummary(models.Model):
+
+    customer = models.ForeignKey(
+        Customer,
+        on_delete=models.CASCADE,
+        related_name="daily_energy"
+    )
+
+    date = models.DateField()
+    total_energy = models.FloatField(default=0)
+
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["customer", "date"],
+                name="unique_customer_daily_energy"
+            )
+        ]
+
 
 class MonthlyEnergySummary(models.Model):
 
     customer = models.ForeignKey(
         Customer,
         on_delete=models.CASCADE,
-        related_name="energy_summaries"
+        related_name="monthly_energy"
     )
 
-    month = models.PositiveSmallIntegerField()
-    year = models.PositiveSmallIntegerField()
+    month = models.PositiveIntegerField()
+    year = models.PositiveIntegerField()
 
-    total_energy = models.DecimalField(
-        max_digits=12,
-        decimal_places=3,
-        default=0
-    )
-
-    estimated_bill = models.DecimalField(
-        max_digits=12,
-        decimal_places=2,
-        default=0
-    )
+    total_energy = models.FloatField(default=0)
 
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -462,9 +324,6 @@ class MonthlyEnergySummary(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=["customer", "month", "year"],
-                name="unique_customer_monthly_summary"
+                name="unique_customer_monthly_energy"
             )
         ]
-
-    def __str__(self):
-        return f"{self.customer} - {self.month}/{self.year}"

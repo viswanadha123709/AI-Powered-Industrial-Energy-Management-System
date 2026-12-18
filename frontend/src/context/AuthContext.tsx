@@ -1,5 +1,13 @@
-import { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import type { ReactNode } from 'react';
+import { AUTH_EXPIRED_EVENT } from '../services/api';
 import {
   clearAuthSession,
   getStoredAuthSession,
@@ -48,6 +56,18 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const logout = useCallback(() => {
     clearAuthSession();
     setSession(null);
+  }, []);
+
+  useEffect(() => {
+    const handleExpired = () => {
+      clearAuthSession();
+      setSession(null);
+    };
+
+    window.addEventListener(AUTH_EXPIRED_EVENT, handleExpired);
+    return () => {
+      window.removeEventListener(AUTH_EXPIRED_EVENT, handleExpired);
+    };
   }, []);
 
   const value = useMemo<AuthContextValue>(

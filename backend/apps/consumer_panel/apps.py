@@ -2,4 +2,6 @@ from django.apps import AppConfig
 
 
 class ConsumerPanelConfig(AppConfig):
-    name = 'consumer_panel'
+    default_auto_field = 'django.db.models.BigAutoField'
+    name = 'apps.consumer_panel'
+

@@ -10,8 +10,19 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 import os
+import sys
 from pathlib import Path
 from dotenv import load_dotenv
+
+# Ensure Psycopg 3 loads PostgreSQL's signed libpq.dll via its pure-Python
+# ctypes wrapper when Windows Application Control blocks psycopg_binary.
+_PG_BIN_DIR = Path(os.getenv('POSTGRES_BIN_DIR', r'C:\Program Files\PostgreSQL\18\bin'))
+if sys.platform == 'win32' and (_PG_BIN_DIR / 'libpq.dll').exists():
+    if str(_PG_BIN_DIR) not in os.environ.get('PATH', ''):
+        os.environ['PATH'] = f"{_PG_BIN_DIR}{os.pathsep}{os.environ.get('PATH', '')}"
+    if hasattr(os, 'add_dll_directory'):
+        os.add_dll_directory(str(_PG_BIN_DIR))
+    os.environ.setdefault('PSYCOPG_IMPL', 'python')
 
 # Build paths inside the project
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -42,7 +53,15 @@ INSTALLED_APPS = [
     'rest_framework',
     'corsheaders',
     'apps.accounts',
+    'apps.consumer_panel',
 ]
+
+REST_FRAMEWORK = {
+    'DEFAULT_AUTHENTICATION_CLASSES': [
+        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        'rest_framework.authentication.SessionAuthentication',
+    ],
+}
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
