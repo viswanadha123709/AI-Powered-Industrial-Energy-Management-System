@@ -74,7 +74,20 @@ class SensorReadingSerializer(serializers.ModelSerializer):
     class Meta:
         model = SensorReading
         fields = "__all__"
-        read_only_fields = fields
+        read_only_fields = [
+            "id",
+            "channel",
+            "voltage",
+            "current",
+            "power",
+            "energy",
+            "temperature",
+            "frequency",
+            "power_factor",
+            "extra_data",
+            "timestamp",
+            "received_at",
+        ]
 
 
 class ChannelLiveStateSerializer(serializers.ModelSerializer):
@@ -82,7 +95,19 @@ class ChannelLiveStateSerializer(serializers.ModelSerializer):
     class Meta:
         model = ChannelLiveState
         fields = "__all__"
-        read_only_fields = fields
+        read_only_fields = [
+            "id",
+            "channel",
+            "voltage",
+            "current",
+            "power",
+            "energy",
+            "temperature",
+            "frequency",
+            "power_factor",
+            "risk_status",
+            "updated_at",
+        ]
 
 
 class ApplianceThresholdSerializer(serializers.ModelSerializer):
@@ -97,7 +122,16 @@ class FaultEventSerializer(serializers.ModelSerializer):
     class Meta:
         model = FaultEvent
         fields = "__all__"
-        read_only_fields = fields
+        read_only_fields = [
+            "id",
+            "channel",
+            "fault_type",
+            "description",
+            "measured_value",
+            "threshold_value",
+            "status",
+            "detected_at",
+        ]
 
 
 class AlertSerializer(serializers.ModelSerializer):
@@ -136,7 +170,13 @@ class DailyEnergySummarySerializer(serializers.ModelSerializer):
     class Meta:
         model = DailyEnergySummary
         fields = "__all__"
-        read_only_fields = fields
+        read_only_fields = [
+            "id",
+            "customer",
+            "date",
+            "total_energy",
+            "updated_at",
+        ]
 
 
 class MonthlyEnergySummarySerializer(serializers.ModelSerializer):
@@ -144,5 +184,12 @@ class MonthlyEnergySummarySerializer(serializers.ModelSerializer):
     class Meta:
         model = MonthlyEnergySummary
         fields = "__all__"
-        read_only_fields = fields
+        read_only_fields = [
+            "id",
+            "customer",
+            "month",
+            "year",
+            "total_energy",
+            "updated_at",
+        ]
 

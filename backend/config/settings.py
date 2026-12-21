@@ -54,6 +54,7 @@ INSTALLED_APPS = [
     'corsheaders',
     'apps.accounts',
     'apps.consumer_panel',
+    'apps.producer_panel',
 ]
 
 REST_FRAMEWORK = {
