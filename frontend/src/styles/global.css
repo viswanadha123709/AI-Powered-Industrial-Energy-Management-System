@@ -1785,3 +1785,51 @@ select {
     grid-template-columns: 1fr;
   }
 }
+
+
+/* Industry Panel Storage & Device Control */
+.battery-card {
+  background-color: var(--bg-muted);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  padding: 20px;
+}
+
+.soc-row {
+  margin-bottom: 14px;
+}
+
+.soc-header {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.85rem;
+  margin-bottom: 6px;
+  color: var(--text-secondary);
+}
+
+.soc-track {
+  width: 100%;
+  height: 10px;
+  background-color: var(--border-light);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.soc-fill {
+  height: 100%;
+  background-color: var(--accent-600);
+  border-radius: 999px;
+  transition: width var(--transition-base);
+}
+
+.inline-form {
+  width: 100%;
+  max-width: 440px;
+}
+
+.inline-form-row {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  text-align: left;
+}

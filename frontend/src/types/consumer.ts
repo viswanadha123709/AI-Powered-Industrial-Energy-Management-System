@@ -9,7 +9,9 @@ export interface Device {
   id: number;
   device_id: string;
   name: string;
+  industry?: number | null;
   status: DeviceStatus;
+  power_status?: PowerStatus;
   last_seen_at: string | null;
   created_at: string;
 }
@@ -17,6 +19,7 @@ export interface Device {
 export interface CreateDevicePayload {
   device_id: string;
   name: string;
+  industry_id?: string;
 }
 
 export interface CreateDeviceResponse extends Device {

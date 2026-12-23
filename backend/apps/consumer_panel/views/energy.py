@@ -1,25 +1,21 @@
-from rest_framework import viewsets
-from rest_framework.permissions import IsAuthenticated
-
 from ..models import DailyEnergySummary, MonthlyEnergySummary
 from ..serializers import DailyEnergySummarySerializer, MonthlyEnergySummarySerializer
+from .base import ConsumerReadOnlyViewSet
 
 
-class DailyEnergySummaryViewSet(viewsets.ReadOnlyModelViewSet):
+class DailyEnergySummaryViewSet(ConsumerReadOnlyViewSet):
     serializer_class = DailyEnergySummarySerializer
-    permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
         return DailyEnergySummary.objects.filter(
-            customer__user=self.request.user
+            customer=self.get_customer()
         )
 
 
-class MonthlyEnergySummaryViewSet(viewsets.ReadOnlyModelViewSet):
+class MonthlyEnergySummaryViewSet(ConsumerReadOnlyViewSet):
     serializer_class = MonthlyEnergySummarySerializer
-    permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
         return MonthlyEnergySummary.objects.filter(
-            customer__user=self.request.user
+            customer=self.get_customer()
         )

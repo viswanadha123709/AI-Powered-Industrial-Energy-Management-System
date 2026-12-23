@@ -29,6 +29,7 @@ export function DeviceManagement() {
 
   const [deviceId, setDeviceId] = useState('');
   const [deviceName, setDeviceName] = useState('');
+  const [industryId, setIndustryId] = useState('');
   const [formErrors, setFormErrors] = useState<{
     deviceId?: string;
     deviceName?: string;
@@ -103,11 +104,13 @@ export function DeviceManagement() {
       const created = await createDevice({
         device_id: trimmedId,
         name: trimmedName,
+        ...(industryId.trim() ? { industry_id: industryId.trim() } : {}),
       });
 
       setDevices((prev) => [created, ...prev]);
       setDeviceId('');
       setDeviceName('');
+      setIndustryId('');
       setFormErrors({});
       setCopiedKey(false);
 
@@ -259,6 +262,18 @@ export function DeviceManagement() {
               maxLength={100}
               disabled={isSubmitting}
               error={formErrors.deviceName}
+            />
+
+            <FormInput
+              id="device-industry-id"
+              name="industryId"
+              label="Industry ID (Optional)"
+              value={industryId}
+              onChange={(e) => setIndustryId(e.target.value)}
+              placeholder="IND001"
+              maxLength={150}
+              disabled={isSubmitting}
+              hint="Optional Industry ID if this device is supplied by a registered industry."
             />
 
             <button

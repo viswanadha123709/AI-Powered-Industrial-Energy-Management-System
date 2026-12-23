@@ -1,15 +1,27 @@
+from datetime import timedelta
+
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from apps.accounts.models import Customer
+from apps.accounts.models import Customer, Industry
+from .models import (
+    DailyEnergySummary,
+    Device,
+    DeviceChannel,
+    DeviceCommand,
+    MonthlyEnergySummary,
+    SensorReading,
+)
 
 User = get_user_model()
 
 
-class ConsumerPanelRefactorTests(APITestCase):
+class ConsumerPanelTests(APITestCase):
     def setUp(self):
         self.user_a = User.objects.create_user(
             username="cust_a@example.com",
@@ -34,7 +46,6 @@ class ConsumerPanelRefactorTests(APITestCase):
     def test_consumer_routes_and_full_flow_with_isolation(self):
         self._auth_client(self.user_a)
 
-        # 1. Device registration returns api_key once and never exposes api_key_hash
         dev_resp = self.client.post(
             reverse("devices-list"),
             {"device_id": "ESP32_REFACTOR_01", "name": "Home Board"},
@@ -46,7 +57,6 @@ class ConsumerPanelRefactorTests(APITestCase):
         device_pk = dev_resp.data["id"]
         device_key = dev_resp.data["api_key"]
 
-        # 2. Channel creation
         ch_resp = self.client.post(
             reverse("channels-list"),
             {
@@ -61,7 +71,6 @@ class ConsumerPanelRefactorTests(APITestCase):
         self.assertEqual(ch_resp.status_code, status.HTTP_201_CREATED)
         channel_pk = ch_resp.data["id"]
 
-        # 3. Appliance creation
         app_resp = self.client.post(
             reverse("appliances-list"),
             {
@@ -75,7 +84,6 @@ class ConsumerPanelRefactorTests(APITestCase):
         )
         self.assertEqual(app_resp.status_code, status.HTTP_201_CREATED)
 
-        # 4. Sensor ingestion (local-dev ESP32 behavior preserved) & live monitoring
         self.client.credentials()
         ingest_resp = self.client.post(
             reverse("receive-sensor-data"),
@@ -98,7 +106,6 @@ class ConsumerPanelRefactorTests(APITestCase):
         self.assertEqual(len(live_resp.data), 1)
         self.assertEqual(live_resp.data[0]["voltage"], 230.5)
 
-        # 5. Appliance command creation, hardware fetch, and acknowledgement
         cmd_resp = self.client.post(
             reverse("commands-list"),
             {"channel": channel_pk, "command": "on"},
@@ -127,7 +134,6 @@ class ConsumerPanelRefactorTests(APITestCase):
         )
         self.assertEqual(ack_resp.status_code, status.HTTP_200_OK)
 
-        # 6. Customer ownership isolation
         self._auth_client(self.user_b)
         self.assertEqual(self.client.get(reverse("devices-list")).data, [])
         self.assertEqual(self.client.get(reverse("live-state-list")).data, [])
@@ -145,3 +151,260 @@ class ConsumerPanelRefactorTests(APITestCase):
         self.assertEqual(forbidden_ch.status_code, status.HTTP_400_BAD_REQUEST)
         dev_detail = self.client.get(reverse("devices-detail", args=[device_pk]))
         self.assertEqual(dev_detail.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_consumer_sliding_window_independent_channels_dedup_and_reset(self):
+        device = Device.objects.create(
+            customer=self.customer_a,
+            device_id="ESP32_WIN_01",
+            name="Window Device",
+            api_key_hash="unused",
+        )
+        ch1 = DeviceChannel.objects.create(
+            device=device,
+            channel_id="CH1",
+            channel_number=1,
+            name="Channel 1",
+            is_active=True,
+        )
+        ch2 = DeviceChannel.objects.create(
+            device=device,
+            channel_id="CH2",
+            channel_number=2,
+            name="Channel 2",
+            is_active=True,
+        )
+
+        self.client.credentials()
+        base_time = timezone.now() - timedelta(minutes=120)
+
+        for i in range(1, 62):
+            ts = (base_time + timedelta(minutes=i)).isoformat()
+            resp = self.client.post(
+                reverse("receive-sensor-data"),
+                {
+                    "device_id": "ESP32_WIN_01",
+                    "readings": [
+                        {
+                            "channel_id": "CH1",
+                            "timestamp": ts,
+                            "data": {"voltage": 230.0, "power": 100.0, "energy": float(i)},
+                        }
+                    ],
+                },
+                format="json",
+            )
+            self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+
+        self.assertEqual(SensorReading.objects.filter(channel=ch1).count(), 60)
+        min_ch1_energy = (
+            SensorReading.objects.filter(channel=ch1)
+            .order_by("timestamp", "id")
+            .values_list("energy", flat=True)
+            .first()
+        )
+        self.assertEqual(min_ch1_energy, 2.0)
+
+        for i in range(1, 6):
+            ts = (base_time + timedelta(minutes=i)).isoformat()
+            resp = self.client.post(
+                reverse("receive-sensor-data"),
+                {
+                    "device_id": "ESP32_WIN_01",
+                    "readings": [
+                        {
+                            "channel_id": "CH2",
+                            "timestamp": ts,
+                            "data": {"voltage": 230.0, "power": 50.0, "energy": float(i)},
+                        }
+                    ],
+                },
+                format="json",
+            )
+            self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+
+        self.assertEqual(SensorReading.objects.filter(channel=ch1).count(), 60)
+        self.assertEqual(SensorReading.objects.filter(channel=ch2).count(), 5)
+
+        dup_ts = (base_time + timedelta(minutes=61)).isoformat()
+        dup_resp = self.client.post(
+            reverse("receive-sensor-data"),
+            {
+                "device_id": "ESP32_WIN_01",
+                "readings": [
+                    {
+                        "channel_id": "CH1",
+                        "timestamp": dup_ts,
+                        "data": {"voltage": 230.0, "power": 100.0, "energy": 61.0},
+                    }
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(dup_resp.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(dup_resp.data["readings_saved"], 0)
+
+        dup_no_ts = self.client.post(
+            reverse("receive-sensor-data"),
+            {
+                "device_id": "ESP32_WIN_01",
+                "readings": [
+                    {
+                        "channel_id": "CH1",
+                        "data": {"voltage": 230.0, "power": 100.0, "energy": 61.0},
+                    }
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(dup_no_ts.status_code, status.HTTP_201_CREATED)
+
+        reset_resp = self.client.post(
+            reverse("receive-sensor-data"),
+            {
+                "device_id": "ESP32_WIN_01",
+                "readings": [
+                    {
+                        "channel_id": "CH1",
+                        "data": {"voltage": 230.0, "power": 100.0, "energy": 2.5},
+                    }
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(reset_resp.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(SensorReading.objects.filter(channel=ch1).count(), 60)
+
+        daily_total = sum(
+            DailyEnergySummary.objects.filter(customer=self.customer_a).values_list(
+                "total_energy", flat=True
+            )
+        )
+        monthly_total = sum(
+            MonthlyEnergySummary.objects.filter(customer=self.customer_a).values_list(
+                "total_energy", flat=True
+            )
+        )
+        self.assertAlmostEqual(daily_total, 68.5, places=5)
+        self.assertAlmostEqual(monthly_total, 68.5, places=5)
+
+        self._auth_client(self.user_a)
+        daily_api = self.client.get(reverse("daily-energy-list"))
+        monthly_api = self.client.get(reverse("monthly-energy-list"))
+        self.assertEqual(daily_api.status_code, status.HTTP_200_OK)
+        self.assertEqual(monthly_api.status_code, status.HTTP_200_OK)
+        self.assertAlmostEqual(
+            sum(row["total_energy"] for row in daily_api.data), 68.5, places=5
+        )
+        self.assertAlmostEqual(
+            sum(row["total_energy"] for row in monthly_api.data), 68.5, places=5
+        )
+
+    def test_industry_user_cannot_access_consumer_endpoints(self):
+        ind_user = User.objects.create_user(
+            username="ind_only@example.com",
+            email="ind_only@example.com",
+            password="StrongPassword@123",
+            first_name="Ind Only",
+        )
+        Industry.objects.create(user=ind_user, industry_id="IND_TEST_999")
+
+        self._auth_client(ind_user)
+        self.assertEqual(
+            self.client.get(reverse("devices-list")).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.get(reverse("live-state-list")).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.get(reverse("daily-energy-list")).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+    def test_update_ownership_validation_and_negative_checks(self):
+        dev_a = Device.objects.create(
+            customer=self.customer_a,
+            device_id="ESP32_UPD_A",
+            name="Device A",
+            api_key_hash="unused",
+        )
+        ch_a = DeviceChannel.objects.create(
+            device=dev_a,
+            channel_id="CH1",
+            channel_number=1,
+            name="Channel A1",
+            is_active=True,
+        )
+        dev_b = Device.objects.create(
+            customer=self.customer_b,
+            device_id="ESP32_UPD_B",
+            name="Device B",
+            api_key_hash="unused",
+        )
+        ch_b = DeviceChannel.objects.create(
+            device=dev_b,
+            channel_id="CH1",
+            channel_number=1,
+            name="Channel B1",
+            is_active=True,
+        )
+
+        self._auth_client(self.user_a)
+
+        bad_channel_patch = self.client.patch(
+            reverse("channels-detail", args=[ch_a.id]),
+            {"device": dev_b.id},
+            format="json",
+        )
+        self.assertEqual(bad_channel_patch.status_code, status.HTTP_400_BAD_REQUEST)
+
+        bad_appliance = self.client.post(
+            reverse("appliances-list"),
+            {
+                "channel": ch_a.id,
+                "name": "Heater",
+                "appliance_type": "Heater",
+                "rated_power": -50.0,
+            },
+            format="json",
+        )
+        self.assertEqual(bad_appliance.status_code, status.HTTP_400_BAD_REQUEST)
+
+        good_appliance = self.client.post(
+            reverse("appliances-list"),
+            {
+                "channel": ch_a.id,
+                "name": "Heater",
+                "appliance_type": "Heater",
+                "rated_power": 1200.0,
+            },
+            format="json",
+        )
+        self.assertEqual(good_appliance.status_code, status.HTTP_201_CREATED)
+        appliance_id = good_appliance.data["id"]
+
+        bad_app_patch = self.client.patch(
+            reverse("appliances-detail", args=[appliance_id]),
+            {"channel": ch_b.id},
+            format="json",
+        )
+        self.assertEqual(bad_app_patch.status_code, status.HTTP_400_BAD_REQUEST)
+
+        bad_threshold = self.client.post(
+            reverse("thresholds-list"),
+            {"appliance": appliance_id, "max_power": -10.0},
+            format="json",
+        )
+        self.assertEqual(bad_threshold.status_code, status.HTTP_400_BAD_REQUEST)
+
+        post_alert = self.client.post(
+            reverse("alerts-list"),
+            {"is_read": True},
+            format="json",
+        )
+        self.assertEqual(post_alert.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
+
+        empty_command = DeviceCommand(command=DeviceCommand.Command.OFF)
+        with self.assertRaises(ValidationError):
+            empty_command.clean()

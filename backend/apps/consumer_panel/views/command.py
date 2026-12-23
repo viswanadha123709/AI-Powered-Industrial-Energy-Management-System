@@ -11,10 +11,13 @@ class DeviceCommandViewSet(ConsumerBaseViewSet):
     def get_queryset(self):
         return DeviceCommand.objects.filter(
             channel__device__customer=self.get_customer()
-        )
+        ).select_related("channel", "channel__device")
 
-    def perform_create(self, serializer):
-        channel = serializer.validated_data["channel"]
+    def _validate_channel(self, channel):
+        if channel is None:
+            raise serializers.ValidationError(
+                {"channel": "Channel is required for appliance commands."}
+            )
 
         if channel.device.customer != self.get_customer():
             raise serializers.ValidationError(
@@ -36,4 +39,11 @@ class DeviceCommandViewSet(ConsumerBaseViewSet):
                 "This appliance cannot be controlled."
             )
 
+    def perform_create(self, serializer):
+        self._validate_channel(serializer.validated_data.get("channel"))
+        serializer.save()
+
+    def perform_update(self, serializer):
+        channel = serializer.validated_data.get("channel", serializer.instance.channel)
+        self._validate_channel(channel)
         serializer.save()

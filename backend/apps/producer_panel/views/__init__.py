@@ -1,20 +1,16 @@
-from .alert import ProducerAlertViewSet
-from .base import IsIndustryUser, ProducerBaseViewSet
+from ..permissions import IsIndustryUser
+from .base import ProducerBaseViewSet, ProducerReadOnlyBaseViewSet
 from .battery import BatteryReadingViewSet, BatteryViewSet
-from .demand import ConsumerDemandViewSet
-from .distribution import PowerDistributionViewSet
+from .device import IndustryConsumerDeviceViewSet, IndustryDeviceCommandViewSet
 from .producer import ProducerViewSet
-from .solar import SolarPanelViewSet, SolarReadingViewSet
 
 __all__ = [
     "IsIndustryUser",
     "ProducerBaseViewSet",
+    "ProducerReadOnlyBaseViewSet",
     "ProducerViewSet",
-    "SolarPanelViewSet",
-    "SolarReadingViewSet",
     "BatteryViewSet",
     "BatteryReadingViewSet",
-    "ConsumerDemandViewSet",
-    "PowerDistributionViewSet",
-    "ProducerAlertViewSet",
+    "IndustryConsumerDeviceViewSet",
+    "IndustryDeviceCommandViewSet",
 ]

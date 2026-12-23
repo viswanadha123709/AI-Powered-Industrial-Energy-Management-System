@@ -1,6 +1,6 @@
 from .alert import AlertViewSet
 from .appliance import ApplianceViewSet
-from .base import ConsumerBaseViewSet
+from .base import ConsumerBaseViewSet, ConsumerReadOnlyViewSet
 from .channel import DeviceChannelViewSet
 from .command import DeviceCommandViewSet
 from .device import DeviceViewSet
@@ -17,6 +17,7 @@ from .threshold import ApplianceThresholdViewSet
 
 __all__ = [
     "ConsumerBaseViewSet",
+    "ConsumerReadOnlyViewSet",
     "DeviceViewSet",
     "DeviceChannelViewSet",
     "ApplianceViewSet",

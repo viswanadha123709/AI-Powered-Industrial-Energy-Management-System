@@ -2,6 +2,7 @@ from rest_framework.exceptions import PermissionDenied
 
 from ..models import Battery, BatteryReading
 from ..serializers import BatteryReadingSerializer, BatterySerializer
+from ..services import record_latest_battery_reading
 from .base import ProducerBaseViewSet
 
 
@@ -11,7 +12,7 @@ class BatteryViewSet(ProducerBaseViewSet):
     def get_queryset(self):
         return Battery.objects.filter(
             producer=self.get_producer(),
-        )
+        ).prefetch_related("readings")
 
     def perform_create(self, serializer):
         serializer.save(producer=self.get_producer())
@@ -35,8 +36,12 @@ class BatteryReadingViewSet(ProducerBaseViewSet):
             )
 
     def perform_create(self, serializer):
-        self._validate_battery_ownership(serializer.validated_data["battery"])
-        serializer.save()
+        battery = serializer.validated_data["battery"]
+        self._validate_battery_ownership(battery)
+        serializer.instance = record_latest_battery_reading(
+            battery,
+            serializer.validated_data,
+        )
 
     def perform_update(self, serializer):
         battery = serializer.validated_data.get(

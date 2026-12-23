@@ -1,10 +1,10 @@
-
 import uuid
 
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils import timezone
 
-from apps.accounts.models import Customer
+from apps.accounts.models import Customer, Industry
 
 
 class Device(models.Model):
@@ -14,10 +14,22 @@ class Device(models.Model):
         OFFLINE = "offline", "Offline"
         REVOKED = "revoked", "Revoked"
 
+    class PowerStatus(models.TextChoices):
+        ON = "on", "ON"
+        OFF = "off", "OFF"
+        UNKNOWN = "unknown", "Unknown"
+
     customer = models.ForeignKey(
         Customer,
         on_delete=models.CASCADE,
         related_name="devices"
+    )
+    industry = models.ForeignKey(
+        Industry,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="consumer_devices"
     )
 
     device_id = models.CharField(max_length=100, unique=True)
@@ -30,9 +42,19 @@ class Device(models.Model):
         choices=Status.choices,
         default=Status.OFFLINE
     )
+    power_status = models.CharField(
+        max_length=20,
+        choices=PowerStatus.choices,
+        default=PowerStatus.UNKNOWN
+    )
 
     last_seen_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+
+    def clean(self):
+        # Every command must target either a device channel (consumer) or a whole device (industry).
+        if self.device is None and self.channel is None:
+            raise ValidationError("A command must target either a device or a channel.")
 
     def __str__(self):
         return self.device_id
@@ -63,6 +85,11 @@ class DeviceChannel(models.Model):
                 name="unique_device_channel_number"
             )
         ]
+
+    def clean(self):
+        # Every command must target either a device channel (consumer) or a whole device (industry).
+        if self.device is None and self.channel is None:
+            raise ValidationError("A command must target either a device or a channel.")
 
     def __str__(self):
         return self.channel_id
@@ -102,6 +129,11 @@ class Appliance(models.Model):
 
     created_at = models.DateTimeField(auto_now_add=True)
 
+    def clean(self):
+        # Every command must target either a device channel (consumer) or a whole device (industry).
+        if self.device is None and self.channel is None:
+            raise ValidationError("A command must target either a device or a channel.")
+
     def __str__(self):
         return self.name
 
@@ -132,6 +164,11 @@ class SensorReading(models.Model):
             models.Index(fields=["channel", "timestamp"])
         ]
 
+    def clean(self):
+        # Every command must target either a device channel (consumer) or a whole device (industry).
+        if self.device is None and self.channel is None:
+            raise ValidationError("A command must target either a device or a channel.")
+
     def __str__(self):
         return f"{self.channel.channel_id} - {self.timestamp}"
 
@@ -159,6 +196,11 @@ class ChannelLiveState(models.Model):
 
     updated_at = models.DateTimeField(auto_now=True)
 
+    def clean(self):
+        # Every command must target either a device channel (consumer) or a whole device (industry).
+        if self.device is None and self.channel is None:
+            raise ValidationError("A command must target either a device or a channel.")
+
     def __str__(self):
         return f"Live state - {self.channel.channel_id}"
 
@@ -178,6 +220,11 @@ class ApplianceThreshold(models.Model):
     max_temperature = models.FloatField(null=True, blank=True)
 
     emergency_multiplier = models.FloatField(default=2.0)
+
+    def clean(self):
+        # Every command must target either a device channel (consumer) or a whole device (industry).
+        if self.device is None and self.channel is None:
+            raise ValidationError("A command must target either a device or a channel.")
 
     def __str__(self):
         return f"Threshold - {self.appliance.name}"
@@ -212,6 +259,11 @@ class FaultEvent(models.Model):
 
     detected_at = models.DateTimeField(auto_now_add=True)
 
+    def clean(self):
+        # Every command must target either a device channel (consumer) or a whole device (industry).
+        if self.device is None and self.channel is None:
+            raise ValidationError("A command must target either a device or a channel.")
+
     def __str__(self):
         return self.fault_type
 
@@ -235,6 +287,11 @@ class Alert(models.Model):
 
     created_at = models.DateTimeField(auto_now_add=True)
 
+    def clean(self):
+        # Every command must target either a device channel (consumer) or a whole device (industry).
+        if self.device is None and self.channel is None:
+            raise ValidationError("A command must target either a device or a channel.")
+
     def __str__(self):
         return self.message[:50]
 
@@ -257,9 +314,19 @@ class DeviceCommand(models.Model):
         editable=False
     )
 
+    device = models.ForeignKey(
+        Device,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="device_commands"
+    )
+
     channel = models.ForeignKey(
         DeviceChannel,
         on_delete=models.CASCADE,
+        null=True,
+        blank=True,
         related_name="commands"
     )
 
@@ -279,8 +346,22 @@ class DeviceCommand(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     completed_at = models.DateTimeField(null=True, blank=True)
 
+    class Meta:
+        indexes = [
+            models.Index(fields=["device", "status"]),
+            models.Index(fields=["channel", "status"]),
+        ]
+
+    def clean(self):
+        # Every command must target either a device channel (consumer) or a whole device (industry).
+        if self.device is None and self.channel is None:
+            raise ValidationError("A command must target either a device or a channel.")
+
     def __str__(self):
-        return f"{self.command} - {self.channel.channel_id}"
+        target = self.channel.channel_id if self.channel else (
+            self.device.device_id if self.device else "unknown"
+        )
+        return f"{self.command} - {target}"
 
 
 class DailyEnergySummary(models.Model):

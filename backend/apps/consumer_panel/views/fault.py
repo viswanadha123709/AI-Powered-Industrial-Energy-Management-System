@@ -1,15 +1,12 @@
-from rest_framework import viewsets
-from rest_framework.permissions import IsAuthenticated
-
 from ..models import FaultEvent
 from ..serializers import FaultEventSerializer
+from .base import ConsumerReadOnlyViewSet
 
 
-class FaultEventViewSet(viewsets.ReadOnlyModelViewSet):
+class FaultEventViewSet(ConsumerReadOnlyViewSet):
     serializer_class = FaultEventSerializer
-    permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
         return FaultEvent.objects.filter(
-            channel__device__customer__user=self.request.user
+            channel__device__customer=self.get_customer()
         )

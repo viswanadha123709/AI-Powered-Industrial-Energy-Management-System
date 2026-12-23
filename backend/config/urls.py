@@ -23,6 +23,7 @@ urlpatterns = [
     path('api/accounts/', include('apps.accounts.urls')),
     path('api/consumer/', include('apps.consumer_panel.urls')),
     path('api/producer/', include('apps.producer_panel.urls')),
+    path('api/ai/', include('apps.ai_agents.urls')),
 
     path('api-auth/', include('rest_framework.urls')),
 ]

@@ -55,6 +55,9 @@ INSTALLED_APPS = [
     'apps.accounts',
     'apps.consumer_panel',
     'apps.producer_panel',
+    'apps.ai_agents',
+    'apps.ai_agents.consumer_agent',
+    'apps.ai_agents.producer_agent',
 ]
 
 REST_FRAMEWORK = {

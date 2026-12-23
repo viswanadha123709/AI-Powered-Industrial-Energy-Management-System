@@ -1,34 +1,43 @@
 from django.shortcuts import get_object_or_404
-from rest_framework import permissions, viewsets
+from rest_framework import viewsets
 from rest_framework.permissions import IsAuthenticated
 
 from apps.accounts.models import Industry
 
 from ..models import Producer
+from ..permissions import IsIndustryUser
 
 
-class IsIndustryUser(permissions.BasePermission):
-    message = "Only authenticated industry users can access producer APIs."
+def get_industry_for_user(user):
+    """Return the Industry profile for the logged-in user, or 404."""
+    return get_object_or_404(Industry, user=user)
 
-    def has_permission(self, request, view):
-        return bool(
-            request.user
-            and request.user.is_authenticated
-            and Industry.objects.filter(user=request.user).exists()
-        )
+
+def get_producer_for_user(user):
+    """Return the Producer profile linked to the user's Industry, or 404."""
+    industry = get_industry_for_user(user)
+    return get_object_or_404(Producer, industry=industry)
 
 
 class ProducerBaseViewSet(viewsets.ModelViewSet):
+    """Base ViewSet for editable industry/producer endpoints."""
+
     permission_classes = [IsAuthenticated, IsIndustryUser]
 
     def get_industry(self):
-        return get_object_or_404(
-            Industry,
-            user=self.request.user,
-        )
+        return get_industry_for_user(self.request.user)
 
     def get_producer(self):
-        return get_object_or_404(
-            Producer,
-            industry=self.get_industry(),
-        )
+        return get_producer_for_user(self.request.user)
+
+
+class ProducerReadOnlyBaseViewSet(viewsets.ReadOnlyModelViewSet):
+    """Base ViewSet for read-only industry/producer endpoints."""
+
+    permission_classes = [IsAuthenticated, IsIndustryUser]
+
+    def get_industry(self):
+        return get_industry_for_user(self.request.user)
+
+    def get_producer(self):
+        return get_producer_for_user(self.request.user)
