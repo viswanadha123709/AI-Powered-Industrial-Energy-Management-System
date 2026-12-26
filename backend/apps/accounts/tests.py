@@ -82,6 +82,38 @@ class AccountsAPITests(APITestCase):
         devices_resp = self.client.get(reverse('industry-devices-list'))
         self.assertEqual(devices_resp.status_code, status.HTTP_200_OK)
 
+        # Single-Industry enforcement: registering a second Industry must fail (400)
+        self.client.credentials()
+        second_ind = self.client.post(
+            reverse('register'),
+            {
+                'name': 'Second Industry',
+                'email': 'second_ind@example.com',
+                'password': 'StrongPassword@123',
+                'role': 'industry',
+                'industry_id': 'IND002',
+            },
+            format='json',
+        )
+        self.assertEqual(second_ind.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(Industry.objects.count(), 1)
+
+        # New customer automatically links to the central Industry
+        cust_resp = self.client.post(
+            reverse('register'),
+            {
+                'name': 'Linked Customer',
+                'email': 'linked@example.com',
+                'password': 'StrongPassword@123',
+                'role': 'customer',
+                'age': 26,
+            },
+            format='json',
+        )
+        self.assertEqual(cust_resp.status_code, status.HTTP_201_CREATED)
+        linked_cust = Customer.objects.get(user__email='linked@example.com')
+        self.assertEqual(linked_cust.industry.industry_id, 'IND001')
+
     def test_missing_role_fields_do_not_create_orphan_user(self):
         resp_missing_age = self.client.post(
             reverse('register'),

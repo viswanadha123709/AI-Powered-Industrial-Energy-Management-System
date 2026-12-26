@@ -3,6 +3,8 @@ from django.utils import timezone
 from .models import (
     ChannelLiveState,
     DailyEnergySummary,
+    Device,
+    DeviceCommand,
     MonthlyEnergySummary,
     SensorReading,
 )
@@ -91,3 +93,59 @@ def trim_channel_readings(channel, keep_limit=CONSUMER_READING_WINDOW_SIZE):
         .delete()
     )
     return deleted_count
+
+
+def validate_channel_for_appliance_command(channel, customer):
+    """
+    Validate whether a customer can issue an appliance ON/OFF command on a channel.
+    Returns (is_valid, error_message).
+    """
+    if channel is None:
+        return False, "Channel is required for appliance commands."
+
+    device = channel.device
+    if device.customer != customer:
+        return False, "This channel does not belong to you."
+
+    if not device.is_industry_approved:
+        if device.approval_status == Device.ApprovalStatus.REJECTED:
+            return (
+                False,
+                f"Device '{device.device_id}' was rejected by the Industry and cannot operate.",
+            )
+        return (
+            False,
+            f"Device '{device.device_id}' is pending Industry approval and cannot operate yet.",
+        )
+
+    if not device.supply_enabled:
+        return (
+            False,
+            f"Power supply to device '{device.device_id}' is currently disabled by the Industry.",
+        )
+
+    pending_stop = DeviceCommand.objects.filter(
+        device=device,
+        channel__isnull=True,
+        command=DeviceCommand.Command.OFF,
+        status=DeviceCommand.Status.PENDING,
+    ).exists()
+    if pending_stop:
+        return (
+            False,
+            f"A device-level STOP command is pending for '{device.device_id}'.",
+        )
+
+    if device.status == Device.Status.REVOKED:
+        return False, f"Device '{device.device_id}' is revoked and cannot receive commands."
+
+    if not channel.is_active:
+        return False, "This channel is inactive."
+
+    if not hasattr(channel, "appliance"):
+        return False, "No appliance is assigned to this channel."
+
+    if not channel.appliance.is_controllable:
+        return False, "This appliance cannot be controlled."
+
+    return True, None

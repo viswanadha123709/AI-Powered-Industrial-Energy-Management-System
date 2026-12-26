@@ -4,7 +4,12 @@ import { Link } from 'react-router-dom';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { FormInput } from '../components/FormInput';
 import { ErrorBanner, LoadingState } from '../components/PageStateBanner';
-import { StatusBadge, deviceStatusTone } from '../components/StatusBadge';
+import {
+  StatusBadge,
+  approvalStatusTone,
+  deviceStatusTone,
+  supplyStatusTone,
+} from '../components/StatusBadge';
 import { extractApiErrors } from '../services/api';
 import {
   createDevice,
@@ -267,13 +272,13 @@ export function DeviceManagement() {
             <FormInput
               id="device-industry-id"
               name="industryId"
-              label="Industry ID (Optional)"
+              label="Industry ID (Optional — Auto-Linked)"
               value={industryId}
               onChange={(e) => setIndustryId(e.target.value)}
-              placeholder="IND001"
+              placeholder="Auto-linked to central IEMS Industry"
               maxLength={150}
               disabled={isSubmitting}
-              hint="Optional Industry ID if this device is supplied by a registered industry."
+              hint="Devices automatically link to the central Industry and require Industry approval before operating."
             />
 
             <button
@@ -310,7 +315,8 @@ export function DeviceManagement() {
                 <thead>
                   <tr>
                     <th>Device</th>
-                    <th>Status</th>
+                    <th>Connection</th>
+                    <th>Approval &amp; Supply</th>
                     <th>Channels</th>
                     <th>Last Seen</th>
                     <th>Actions</th>
@@ -328,6 +334,22 @@ export function DeviceManagement() {
                           label={device.status.toUpperCase()}
                           tone={deviceStatusTone(device.status)}
                         />
+                      </td>
+                      <td>
+                        <div className="stack-xs">
+                          <StatusBadge
+                            label={(device.approval_status || 'pending').toUpperCase()}
+                            tone={approvalStatusTone(device.approval_status || 'pending')}
+                          />
+                          <StatusBadge
+                            label={
+                              device.supply_enabled === false
+                                ? 'SUPPLY DISABLED'
+                                : 'SUPPLY ENABLED'
+                            }
+                            tone={supplyStatusTone(device.supply_enabled !== false)}
+                          />
+                        </div>
                       </td>
                       <td>{channelCountByDevice.get(device.id) || 0}</td>
                       <td>{formatDateTime(device.last_seen_at)}</td>

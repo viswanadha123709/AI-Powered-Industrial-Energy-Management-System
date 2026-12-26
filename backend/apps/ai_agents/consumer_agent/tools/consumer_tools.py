@@ -11,6 +11,7 @@ from apps.consumer_panel.models import (
     DeviceCommand,
     MonthlyEnergySummary,
 )
+from apps.consumer_panel.services import validate_channel_for_appliance_command
 
 
 def _format_value(value, unit=""):
@@ -90,16 +91,10 @@ def _control_appliance(customer, appliance_name, target_command):
 
     appliance = matches[0]
     channel = appliance.channel
-    device = channel.device
 
-    if not channel.is_active:
-        return f"Cannot control '{appliance.name}' because channel '{channel.channel_id}' is inactive."
-
-    if device.status == Device.Status.REVOKED:
-        return f"Cannot control '{appliance.name}' because device '{device.device_id}' is revoked."
-
-    if not appliance.is_controllable:
-        return f"Appliance '{appliance.name}' is marked as monitor-only and cannot be controlled."
+    is_valid, error_message = validate_channel_for_appliance_command(channel, customer)
+    if not is_valid:
+        return error_message
 
     try:
         command_obj = DeviceCommand.objects.create(
@@ -150,9 +145,10 @@ def create_consumer_tools(customer):
         for item in appliances:
             device = item.channel.device
             controllable_text = "controllable" if item.is_controllable else "monitor-only"
+            supply_text = "supply_enabled" if device.supply_enabled else "supply_disabled"
             lines.append(
                 f"- {item.name} (type: {item.appliance_type}, "
-                f"device: {device.device_id} [{device.status}], "
+                f"device: {device.device_id} [{device.status}, approval={device.approval_status}, {supply_text}], "
                 f"channel: {item.channel.channel_id}, "
                 f"rated_power: {_format_value(item.rated_power, 'W')}, "
                 f"power_status: {item.power_status}, {controllable_text})"
@@ -181,9 +177,11 @@ def create_consumer_tools(customer):
         for item in matches:
             device = item.channel.device
             sensor_summary = _format_channel_sensor_summary(item.channel)
+            supply_text = "enabled" if device.supply_enabled else "disabled"
             lines.append(
                 f"- {item.name}: power_status is {item.power_status.upper()}, "
-                f"device {device.device_id} is {device.status}, "
+                f"device {device.device_id} is {device.status} "
+                f"(approval={device.approval_status}, supply={supply_text}), "
                 f"channel {item.channel.channel_id} is "
                 f"{'active' if item.channel.is_active else 'inactive'}, "
                 f"latest readings: {sensor_summary}."

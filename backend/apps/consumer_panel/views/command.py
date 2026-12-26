@@ -2,6 +2,7 @@ from rest_framework import serializers
 
 from ..models import DeviceCommand
 from ..serializers import DeviceCommandSerializer
+from ..services import validate_channel_for_appliance_command
 from .base import ConsumerBaseViewSet
 
 
@@ -14,30 +15,14 @@ class DeviceCommandViewSet(ConsumerBaseViewSet):
         ).select_related("channel", "channel__device")
 
     def _validate_channel(self, channel):
-        if channel is None:
-            raise serializers.ValidationError(
-                {"channel": "Channel is required for appliance commands."}
-            )
-
-        if channel.device.customer != self.get_customer():
-            raise serializers.ValidationError(
-                "This channel does not belong to you."
-            )
-
-        if not channel.is_active:
-            raise serializers.ValidationError(
-                "This channel is inactive."
-            )
-
-        if not hasattr(channel, "appliance"):
-            raise serializers.ValidationError(
-                "No appliance is assigned to this channel."
-            )
-
-        if not channel.appliance.is_controllable:
-            raise serializers.ValidationError(
-                "This appliance cannot be controlled."
-            )
+        is_valid, error_message = validate_channel_for_appliance_command(
+            channel,
+            self.get_customer(),
+        )
+        if not is_valid:
+            if channel is None:
+                raise serializers.ValidationError({"channel": error_message})
+            raise serializers.ValidationError(error_message)
 
     def perform_create(self, serializer):
         self._validate_channel(serializer.validated_data.get("channel"))

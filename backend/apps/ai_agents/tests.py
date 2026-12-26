@@ -13,6 +13,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from apps.accounts.models import Customer, Industry
 from apps.ai_agents.consumer_agent.tools import create_consumer_tools
 from apps.ai_agents.models import ChatConversation, ChatMessage
+from apps.ai_agents.producer_agent.tools import create_industry_tools
 from apps.consumer_panel.models import (
     Alert,
     Appliance,
@@ -103,10 +104,15 @@ class MultiAgentAITests(APITestCase):
         self.device_key = "dev-secret-key-123"
         self.device_a = Device.objects.create(
             customer=self.customer_a,
+            industry=self.industry,
             device_id="ESP32_AI_01",
             name="Home Node",
             api_key_hash=make_password(self.device_key),
             status=Device.Status.ONLINE,
+            approval_status=Device.ApprovalStatus.APPROVED,
+            is_industry_approved=True,
+            approved_by=self.industry,
+            supply_enabled=True,
         )
         self.channel_a = DeviceChannel.objects.create(
             device=self.device_a,
@@ -357,17 +363,82 @@ class MultiAgentAITests(APITestCase):
             status.HTTP_404_NOT_FOUND,
         )
 
+    @patch("apps.ai_agents.producer_agent.agent.get_chat_llm")
     @patch("apps.ai_agents.consumer_agent.agent.run_consumer_agent")
-    def test_industry_user_cannot_reach_consumer_agent(self, mock_consumer_agent):
+    def test_industry_user_cannot_reach_consumer_agent(
+        self, mock_consumer_agent, mock_get_industry_llm
+    ):
+        mock_get_industry_llm.return_value = FakeChatGroq(
+            FakeBoundLLM(
+                tool_name="get_all_devices",
+                tool_args={},
+                final_text="Device ESP32_AI_01 belongs to cust_a@example.com.",
+            )
+        )
         self._auth_client(self.ind_user)
         resp = self.client.post(
             reverse("ai-chat"),
-            {"message": "Show appliances"},
+            {"message": "Show all devices"},
             format="json",
         )
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
-        self.assertIn("Producer/Industry AI Agent", resp.data["response"])
+        self.assertIn("ESP32_AI_01", resp.data["response"])
         mock_consumer_agent.assert_not_called()
+
+    def test_consumer_agent_blocks_unapproved_and_disabled_devices(self):
+        tools_a = {t.name: t for t in create_consumer_tools(self.customer_a)}
+
+        # Unapproved device blocks consumer appliance command
+        self.device_a.is_industry_approved = False
+        self.device_a.approval_status = Device.ApprovalStatus.PENDING
+        self.device_a.save()
+
+        unapproved_msg = tools_a["turn_off_appliance"].invoke({"appliance_name": "Cooling Fan"})
+        self.assertIn("pending industry approval", unapproved_msg.lower())
+        self.assertEqual(DeviceCommand.objects.count(), 0)
+
+        # Approved but Industry-disabled device blocks consumer appliance command
+        self.device_a.is_industry_approved = True
+        self.device_a.approval_status = Device.ApprovalStatus.APPROVED
+        self.device_a.supply_enabled = False
+        self.device_a.save()
+
+        disabled_msg = tools_a["turn_off_appliance"].invoke({"appliance_name": "Cooling Fan"})
+        self.assertIn("disabled by the industry", disabled_msg.lower())
+        self.assertEqual(DeviceCommand.objects.count(), 0)
+
+    def test_industry_tools_monitoring_approval_control_and_no_appliance_tools(self):
+        ind_tools = {t.name: t for t in create_industry_tools(self.industry)}
+
+        # Industry Agent must never have consumer appliance ON/OFF tools
+        self.assertNotIn("turn_on_appliance", ind_tools)
+        self.assertNotIn("turn_off_appliance", ind_tools)
+
+        self.assertIn("cust_a@example.com", ind_tools["get_all_consumers"].invoke({}))
+        self.assertIn("ESP32_AI_01", ind_tools["get_all_devices"].invoke({}))
+        self.assertIn("Cooling Fan", ind_tools["get_device_details"].invoke({"device_id": "ESP32_AI_01"}))
+        self.assertIn("230.0 V", ind_tools["get_device_live_readings"].invoke({"device_id": "ESP32_AI_01"}))
+        self.assertIn("Cooling Fan", ind_tools["get_device_appliances"].invoke({"device_id": "ESP32_AI_01"}))
+
+        # Consumer cannot invoke industry approval/stop tools
+        cust_tools = {t.name: t for t in create_consumer_tools(self.customer_a)}
+        self.assertNotIn("approve_device", cust_tools)
+        self.assertNotIn("stop_device", cust_tools)
+
+        # Unapproved device appears in get_unapproved_devices and can be approved + stopped
+        self.device_a.is_industry_approved = False
+        self.device_a.approval_status = Device.ApprovalStatus.PENDING
+        self.device_a.save()
+
+        self.assertIn("ESP32_AI_01", ind_tools["get_unapproved_devices"].invoke({}))
+        approve_out = ind_tools["approve_device"].invoke({"device_id": "ESP32_AI_01"})
+        self.assertIn("approved", approve_out.lower())
+
+        stop_out = ind_tools["stop_device"].invoke({"device_id": "ESP32_AI_01"})
+        self.assertIn("pending", stop_out.lower())
+        self.assertIn("esp32 acknowledges", stop_out.lower())
+        self.device_a.refresh_from_db()
+        self.assertTrue(self.device_a.supply_enabled)
 
     @patch("apps.ai_agents.consumer_agent.agent.get_chat_llm", side_effect=ValueError("GROQ_API_KEY missing"))
     def test_ai_error_does_not_create_orphan_conversation(self, _mock_err):

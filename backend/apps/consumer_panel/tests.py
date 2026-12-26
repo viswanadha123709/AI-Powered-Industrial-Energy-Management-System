@@ -106,6 +106,44 @@ class ConsumerPanelTests(APITestCase):
         self.assertEqual(len(live_resp.data), 1)
         self.assertEqual(live_resp.data[0]["voltage"], 230.5)
 
+        # Newly registered device is pending approval: appliance command is blocked
+        blocked_cmd = self.client.post(
+            reverse("commands-list"),
+            {"channel": channel_pk, "command": "on"},
+            format="json",
+        )
+        self.assertEqual(blocked_cmd.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Customer cannot self-approve or alter approval fields via PATCH
+        self.client.patch(
+            reverse("devices-detail", args=[device_pk]),
+            {"is_industry_approved": True, "approval_status": "approved", "supply_enabled": False},
+            format="json",
+        )
+        device_obj = Device.objects.get(id=device_pk)
+        self.assertFalse(device_obj.is_industry_approved)
+        self.assertTrue(device_obj.supply_enabled)
+
+        # Once Industry approves the device, customer appliance control works
+        ind_user = User.objects.create_user(
+            username="central_ind@example.com",
+            email="central_ind@example.com",
+            password="StrongPassword@123",
+            first_name="Central Industry",
+        )
+        industry = Industry.objects.create(user=ind_user, industry_id="IND_CENTRAL_1")
+        self._auth_client(ind_user)
+        approve_resp = self.client.post(reverse("industry-devices-approve", args=[device_pk]))
+        self.assertEqual(approve_resp.status_code, status.HTTP_200_OK)
+        self.assertTrue(approve_resp.data["is_industry_approved"])
+
+        # Customer cannot call Industry device-level STOP/RESTORE endpoints (403)
+        self._auth_client(self.user_a)
+        self.assertEqual(
+            self.client.post(reverse("industry-devices-stop", args=[device_pk])).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
         cmd_resp = self.client.post(
             reverse("commands-list"),
             {"channel": channel_pk, "command": "on"},
@@ -133,6 +171,31 @@ class ConsumerPanelTests(APITestCase):
             format="json",
         )
         self.assertEqual(ack_resp.status_code, status.HTTP_200_OK)
+
+        # Industry stops device -> ack -> customer appliance commands blocked until restored
+        self._auth_client(ind_user)
+        stop_resp = self.client.post(reverse("industry-devices-stop", args=[device_pk]))
+        self.assertEqual(stop_resp.status_code, status.HTTP_201_CREATED)
+
+        self.client.credentials(HTTP_X_DEVICE_KEY=device_key)
+        self.client.post(
+            reverse("acknowledge-device-command"),
+            {
+                "device_id": "ESP32_REFACTOR_01",
+                "command_id": stop_resp.data["command_id"],
+                "result": "completed",
+                "power_status": "off",
+            },
+            format="json",
+        )
+
+        self._auth_client(self.user_a)
+        disabled_cmd = self.client.post(
+            reverse("commands-list"),
+            {"channel": channel_pk, "command": "on"},
+            format="json",
+        )
+        self.assertEqual(disabled_cmd.status_code, status.HTTP_400_BAD_REQUEST)
 
         self._auth_client(self.user_b)
         self.assertEqual(self.client.get(reverse("devices-list")).data, [])

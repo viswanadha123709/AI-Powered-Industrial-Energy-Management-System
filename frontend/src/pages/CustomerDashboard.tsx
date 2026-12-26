@@ -4,10 +4,12 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import { ErrorBanner, LoadingState } from '../components/PageStateBanner';
 import {
   StatusBadge,
+  approvalStatusTone,
   commandStatusTone,
   deviceStatusTone,
   powerStatusTone,
   riskStatusTone,
+  supplyStatusTone,
 } from '../components/StatusBadge';
 import { extractApiErrors } from '../services/api';
 import {
@@ -533,6 +535,19 @@ export function CustomerDashboard() {
                   const live = liveByChannelId.get(appliance.channel);
                   const latestCmd = latestCommandByChannel.get(appliance.channel);
                   const hasPendingCmd = latestCmd?.status === 'pending';
+                  const isApproved = device ? device.is_industry_approved !== false : true;
+                  const isSupplyEnabled = device ? device.supply_enabled !== false : true;
+                  const blockedReason = !device
+                    ? 'Device unavailable'
+                    : !isApproved
+                    ? device.approval_status === 'rejected'
+                      ? 'Rejected by Industry'
+                      : 'Pending Industry approval'
+                    : !isSupplyEnabled
+                    ? 'Supply disabled by Industry'
+                    : device.status === 'revoked'
+                    ? 'Device revoked'
+                    : null;
 
                   return (
                     <tr key={appliance.id}>
@@ -548,6 +563,18 @@ export function CustomerDashboard() {
                           {device?.name || 'Unknown'}
                         </div>
                         <div className="cell-mono">{device?.device_id || '—'}</div>
+                        {device && (
+                          <div className="btn-row">
+                            <StatusBadge
+                              label={(device.approval_status || 'pending').toUpperCase()}
+                              tone={approvalStatusTone(device.approval_status || 'pending')}
+                            />
+                            <StatusBadge
+                              label={isSupplyEnabled ? 'SUPPLY ON' : 'SUPPLY OFF'}
+                              tone={supplyStatusTone(isSupplyEnabled)}
+                            />
+                          </div>
+                        )}
                       </td>
                       <td>
                         <div className="cell-primary">
@@ -594,27 +621,34 @@ export function CustomerDashboard() {
                       </td>
                       <td>
                         {appliance.is_controllable ? (
-                          <div className="btn-row">
-                            <button
-                              type="button"
-                              className="btn btn-primary btn-xs"
-                              disabled={hasPendingCmd}
-                              onClick={() =>
-                                setConfirmTarget({ appliance, action: 'on' })
-                              }
-                            >
-                              Turn ON
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-xs"
-                              disabled={hasPendingCmd}
-                              onClick={() =>
-                                setConfirmTarget({ appliance, action: 'off' })
-                              }
-                            >
-                              Turn OFF
-                            </button>
+                          <div className="stack-xs">
+                            <div className="btn-row">
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-xs"
+                                disabled={hasPendingCmd || Boolean(blockedReason)}
+                                onClick={() =>
+                                  setConfirmTarget({ appliance, action: 'on' })
+                                }
+                              >
+                                Turn ON
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-xs"
+                                disabled={hasPendingCmd || Boolean(blockedReason)}
+                                onClick={() =>
+                                  setConfirmTarget({ appliance, action: 'off' })
+                                }
+                              >
+                                Turn OFF
+                              </button>
+                            </div>
+                            {blockedReason && (
+                              <span className="cell-secondary">
+                                {blockedReason}
+                              </span>
+                            )}
                           </div>
                         ) : (
                           <span className="cell-secondary">Not controllable</span>

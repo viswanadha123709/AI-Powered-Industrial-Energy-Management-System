@@ -34,6 +34,10 @@ class DeviceSerializer(serializers.ModelSerializer):
             "industry_id",
             "status",
             "power_status",
+            "approval_status",
+            "is_industry_approved",
+            "approved_at",
+            "supply_enabled",
             "last_seen_at",
             "created_at"
         ]
@@ -42,6 +46,10 @@ class DeviceSerializer(serializers.ModelSerializer):
             "industry",
             "status",
             "power_status",
+            "approval_status",
+            "is_industry_approved",
+            "approved_at",
+            "supply_enabled",
             "last_seen_at",
             "created_at"
         ]

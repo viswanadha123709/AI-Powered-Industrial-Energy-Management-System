@@ -4,7 +4,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from rest_framework import serializers
 
-from .models import Customer, Industry
+from .models import Customer, Industry, get_central_industry
 
 User = get_user_model()
 
@@ -51,6 +51,15 @@ class RegisterSerializer(serializers.Serializer):
                     {'age': 'Age is required for customers'}
                 )
         elif role == 'industry':
+            if Industry.objects.exists():
+                raise serializers.ValidationError(
+                    {
+                        'role': (
+                            'A central Industry account already exists. '
+                            'IEMS supports only one Industry.'
+                        )
+                    }
+                )
             industry_id = attrs.get('industry_id', '').strip()
             if not industry_id:
                 raise serializers.ValidationError(
@@ -77,12 +86,19 @@ class RegisterSerializer(serializers.Serializer):
             if validated_data['role'] == 'customer':
                 Customer.objects.create(
                     user=user,
+                    industry=get_central_industry(),
                     age=validated_data['age'],
                 )
             else:
-                Industry.objects.create(
+                from apps.producer_panel.models import Producer
+
+                industry = Industry.objects.create(
                     user=user,
                     industry_id=validated_data['industry_id'],
+                )
+                Producer.objects.get_or_create(
+                    industry=industry,
+                    defaults={'name': validated_data['name']},
                 )
 
         return user

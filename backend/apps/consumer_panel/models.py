@@ -19,6 +19,11 @@ class Device(models.Model):
         OFF = "off", "OFF"
         UNKNOWN = "unknown", "Unknown"
 
+    class ApprovalStatus(models.TextChoices):
+        PENDING = "pending", "Pending"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+
     customer = models.ForeignKey(
         Customer,
         on_delete=models.CASCADE,
@@ -47,9 +52,32 @@ class Device(models.Model):
         choices=PowerStatus.choices,
         default=PowerStatus.UNKNOWN
     )
+    approval_status = models.CharField(
+        max_length=20,
+        choices=ApprovalStatus.choices,
+        default=ApprovalStatus.PENDING,
+    )
+    is_industry_approved = models.BooleanField(default=False)
+    approved_at = models.DateTimeField(null=True, blank=True)
+    approved_by = models.ForeignKey(
+        Industry,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="approved_devices",
+    )
+    supply_enabled = models.BooleanField(default=True)
 
     last_seen_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+
+    def is_operational(self):
+        """Return True only when device is approved, supply is enabled, and not revoked."""
+        return (
+            self.is_industry_approved
+            and self.supply_enabled
+            and self.status != self.Status.REVOKED
+        )
 
     def clean(self):
         # Every command must target either a device channel (consumer) or a whole device (industry).
@@ -101,6 +129,11 @@ class Appliance(models.Model):
         ON = "on", "ON"
         OFF = "off", "OFF"
         UNKNOWN = "unknown", "Unknown"
+
+    class ApprovalStatus(models.TextChoices):
+        PENDING = "pending", "Pending"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
 
     customer = models.ForeignKey(
         Customer,

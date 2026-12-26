@@ -1,7 +1,11 @@
 from ..permissions import IsIndustryUser
 from .base import ProducerBaseViewSet, ProducerReadOnlyBaseViewSet
 from .battery import BatteryReadingViewSet, BatteryViewSet
-from .device import IndustryConsumerDeviceViewSet, IndustryDeviceCommandViewSet
+from .device import (
+    IndustryConsumerDeviceViewSet,
+    IndustryConsumerViewSet,
+    IndustryDeviceCommandViewSet,
+)
 from .producer import ProducerViewSet
 
 __all__ = [
@@ -11,6 +15,7 @@ __all__ = [
     "ProducerViewSet",
     "BatteryViewSet",
     "BatteryReadingViewSet",
+    "IndustryConsumerViewSet",
     "IndustryConsumerDeviceViewSet",
     "IndustryDeviceCommandViewSet",
 ]

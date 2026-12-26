@@ -49,3 +49,17 @@ export function commandStatusTone(
   if (status === 'expired') return 'warning';
   return 'info';
 }
+
+export function approvalStatusTone(
+  status: string
+): 'success' | 'warning' | 'danger' {
+  if (status === 'approved') return 'success';
+  if (status === 'rejected') return 'danger';
+  return 'warning';
+}
+
+export function supplyStatusTone(
+  enabled: boolean
+): 'success' | 'danger' {
+  return enabled ? 'success' : 'danger';
+}

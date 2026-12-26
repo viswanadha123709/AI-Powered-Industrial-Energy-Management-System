@@ -1,5 +1,6 @@
 export type DeviceStatus = 'online' | 'offline' | 'revoked';
 export type PowerStatus = 'on' | 'off' | 'unknown';
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
 export type RiskStatus = 'normal' | 'warning' | 'critical' | string;
 export type FaultStatus = 'open' | 'resolved' | 'false_alarm';
 export type CommandAction = 'on' | 'off';
@@ -12,6 +13,10 @@ export interface Device {
   industry?: number | null;
   status: DeviceStatus;
   power_status?: PowerStatus;
+  approval_status?: ApprovalStatus;
+  is_industry_approved?: boolean;
+  approved_at?: string | null;
+  supply_enabled?: boolean;
   last_seen_at: string | null;
   created_at: string;
 }

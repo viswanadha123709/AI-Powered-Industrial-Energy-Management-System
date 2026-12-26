@@ -1,17 +1,21 @@
 import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom';
 import { ConsumerLayout } from './components/ConsumerLayout';
 import { Footer } from './components/Footer';
+import { IndustryLayout } from './components/IndustryLayout';
 import { Navbar } from './components/Navbar';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { AuthProvider } from './context/AuthContext';
 import { AlertsAndFaults } from './pages/AlertsAndFaults';
 import { ApplianceManagement } from './pages/ApplianceManagement';
+import { AssistantPage } from './pages/AssistantPage';
 import { ChannelManagement } from './pages/ChannelManagement';
 import { CustomerDashboard } from './pages/CustomerDashboard';
 import { DeviceManagement } from './pages/DeviceManagement';
 import { EnergyAnalytics } from './pages/EnergyAnalytics';
 import { Home } from './pages/Home';
+import { IndustryConsumers } from './pages/IndustryConsumers';
 import { IndustryDashboard } from './pages/IndustryDashboard';
+import { IndustryDeviceDetail } from './pages/IndustryDeviceDetail';
 import { LiveMonitoring } from './pages/LiveMonitoring';
 import { Login } from './pages/Login';
 import { ProfileSettings } from './pages/ProfileSettings';
@@ -38,14 +42,21 @@ export function App() {
             <Route path="/" element={<Home />} />
             <Route path="/register" element={<Register />} />
             <Route path="/login" element={<Login />} />
-            <Route
-              path="/industry/dashboard"
-              element={
-                <ProtectedRoute allowedRole="industry">
-                  <IndustryDashboard />
-                </ProtectedRoute>
-              }
-            />
+          </Route>
+
+          <Route
+            path="/industry"
+            element={
+              <ProtectedRoute allowedRole="industry">
+                <IndustryLayout />
+              </ProtectedRoute>
+            }
+          >
+            <Route index element={<Navigate to="dashboard" replace />} />
+            <Route path="dashboard" element={<IndustryDashboard />} />
+            <Route path="consumers" element={<IndustryConsumers />} />
+            <Route path="devices/:id" element={<IndustryDeviceDetail />} />
+            <Route path="assistant" element={<AssistantPage />} />
           </Route>
 
           <Route
@@ -64,6 +75,7 @@ export function App() {
             <Route path="appliances" element={<ApplianceManagement />} />
             <Route path="analytics" element={<EnergyAnalytics />} />
             <Route path="alerts" element={<AlertsAndFaults />} />
+            <Route path="assistant" element={<AssistantPage />} />
             <Route path="profile" element={<ProfileSettings />} />
           </Route>
 

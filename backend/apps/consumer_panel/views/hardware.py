@@ -258,11 +258,14 @@ def get_device_commands(request):
             status=status.HTTP_401_UNAUTHORIZED,
         )
 
-    commands = DeviceCommand.objects.filter(
-        Q(channel__device=device, channel__is_active=True)
-        | Q(device=device, channel__isnull=True),
-        status=DeviceCommand.Status.PENDING,
-    ).select_related("channel")
+    if not device.is_industry_approved:
+        commands = DeviceCommand.objects.none()
+    else:
+        commands = DeviceCommand.objects.filter(
+            Q(channel__device=device, channel__is_active=True)
+            | Q(device=device, channel__isnull=True),
+            status=DeviceCommand.Status.PENDING,
+        ).select_related("channel")
 
     data = []
     for item in commands:
@@ -354,14 +357,26 @@ def acknowledge_device_command(request):
             ]
         )
 
-        if result == "completed" and power_status is not None:
+        if result == "completed":
             if command.channel is not None and hasattr(command.channel, "appliance"):
-                appliance = command.channel.appliance
-                appliance.power_status = power_status
-                appliance.save(update_fields=["power_status"])
+                if power_status is not None:
+                    appliance = command.channel.appliance
+                    appliance.power_status = power_status
+                    appliance.save(update_fields=["power_status"])
             elif command.device is not None:
-                command.device.power_status = power_status
-                command.device.save(update_fields=["power_status"])
+                if power_status is not None:
+                    command.device.power_status = power_status
+                elif command.command == DeviceCommand.Command.OFF:
+                    command.device.power_status = Device.PowerStatus.OFF
+                else:
+                    command.device.power_status = Device.PowerStatus.ON
+
+                if command.device.power_status == Device.PowerStatus.OFF:
+                    command.device.supply_enabled = False
+                elif command.device.power_status == Device.PowerStatus.ON:
+                    command.device.supply_enabled = True
+
+                command.device.save(update_fields=["power_status", "supply_enabled"])
 
         device.status = Device.Status.ONLINE
         device.last_seen_at = timezone.now()

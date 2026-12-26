@@ -14,9 +14,13 @@ def get_industry_for_user(user):
 
 
 def get_producer_for_user(user):
-    """Return the Producer profile linked to the user's Industry, or 404."""
+    """Return the single Producer profile linked to the Industry, creating it if missing."""
     industry = get_industry_for_user(user)
-    return get_object_or_404(Producer, industry=industry)
+    producer, _ = Producer.objects.get_or_create(
+        industry=industry,
+        defaults={"name": industry.user.first_name or industry.industry_id},
+    )
+    return producer
 
 
 class ProducerBaseViewSet(viewsets.ModelViewSet):

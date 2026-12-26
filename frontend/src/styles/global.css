@@ -1833,3 +1833,174 @@ select {
   gap: 12px;
   text-align: left;
 }
+
+/* Industry Device Detail Layout & Side Panel */
+.device-detail-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.side-info-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.side-info-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-light);
+  font-size: 0.9rem;
+}
+
+.side-info-item:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.consumer-device-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 0;
+  border-bottom: 1px dashed var(--border-light);
+}
+
+.consumer-device-row:last-child {
+  border-bottom: none;
+}
+
+/* AI Assistant Chat Shell */
+.ai-chat-shell {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  gap: 20px;
+  align-items: stretch;
+}
+
+.ai-conv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 520px;
+  overflow-y: auto;
+}
+
+.ai-conv-item {
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-light);
+  background-color: var(--bg-muted);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: border-color var(--transition-fast);
+}
+
+.ai-conv-item:hover,
+.ai-conv-item.active {
+  border-color: var(--accent-500);
+  background-color: #eef5ff;
+}
+
+.ai-conv-title {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.ai-conv-date {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.ai-thread-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ai-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ai-messages-box {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 320px;
+  max-height: 520px;
+  overflow-y: auto;
+  padding: 12px;
+  background-color: var(--bg-muted);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+}
+
+.ai-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ai-bubble {
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  font-size: 0.9rem;
+}
+
+.ai-bubble-user {
+  background-color: #e6f0ff;
+  border: 1px solid #bfd7ff;
+  align-self: flex-end;
+  max-width: 85%;
+}
+
+.ai-bubble-user p {
+  margin: 4px 0 0;
+}
+
+.ai-bubble-bot {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-light);
+  align-self: flex-start;
+  max-width: 92%;
+}
+
+.ai-bubble-role {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.ai-response-text {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  font-family: inherit;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.ai-compose-form {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+@media (max-width: 1020px) {
+  .device-detail-layout,
+  .ai-chat-shell {
+    grid-template-columns: 1fr;
+  }
+}
