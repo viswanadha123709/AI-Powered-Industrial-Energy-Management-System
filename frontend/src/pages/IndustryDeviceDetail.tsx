@@ -233,36 +233,62 @@ export function IndustryDeviceDetail() {
               </div>
             </div>
 
-            {device.latest_reading ? (
+            {device.device_live_state ? (
               <div className="telemetry-grid">
                 <div className="telemetry-tile">
-                  <span className="telemetry-label">Total Live Power</span>
+                  <span className="telemetry-label">Main Cumulative Energy</span>
                   <strong className="telemetry-value">
-                    {formatMetric(device.total_live_power, 'W')}
+                    {formatMetric(device.device_live_state.energy, 'kWh', 3)}
                   </strong>
                 </div>
                 <div className="telemetry-tile">
-                  <span className="telemetry-label">Latest Voltage</span>
+                  <span className="telemetry-label">Main Voltage</span>
                   <strong className="telemetry-value">
-                    {formatMetric(device.latest_reading.voltage, 'V')}
+                    {formatMetric(device.device_live_state.voltage, 'V')}
                   </strong>
                 </div>
                 <div className="telemetry-tile">
-                  <span className="telemetry-label">Latest Current</span>
+                  <span className="telemetry-label">Main Current</span>
                   <strong className="telemetry-value">
-                    {formatMetric(device.latest_reading.current, 'A')}
+                    {formatMetric(device.device_live_state.current, 'A')}
                   </strong>
                 </div>
                 <div className="telemetry-tile">
-                  <span className="telemetry-label">Latest Energy</span>
+                  <span className="telemetry-label">Main Power</span>
                   <strong className="telemetry-value">
-                    {formatMetric(device.latest_reading.energy, 'kWh', 3)}
+                    {formatMetric(device.device_live_state.power, 'W')}
+                  </strong>
+                </div>
+                <div className="telemetry-tile">
+                  <span className="telemetry-label">Power Factor</span>
+                  <strong className="telemetry-value">
+                    {formatMetric(device.device_live_state.power_factor, '')}
+                  </strong>
+                </div>
+                <div className="telemetry-tile">
+                  <span className="telemetry-label">Meter Generation</span>
+                  <strong className="telemetry-value">
+                    {device.device_live_state.meter_generation}
+                  </strong>
+                </div>
+                <div className="telemetry-tile">
+                  <span className="telemetry-label">Channels Cumulative Sum</span>
+                  <strong className="telemetry-value">
+                    {device.total_channel_energy !== null
+                      ? formatMetric(device.total_channel_energy, 'kWh', 3)
+                      : '—'}
+                  </strong>
+                </div>
+                <div className="telemetry-tile">
+                  <span className="telemetry-label">Last Synchronization</span>
+                  <strong className="telemetry-value">
+                    {formatDateTime(device.device_live_state.updated_at)}
                   </strong>
                 </div>
               </div>
             ) : (
               <div className="empty-state compact">
-                No live sensor readings received for this device yet.
+                No main-connection energy readings received for this device yet.
               </div>
             )}
           </section>
@@ -292,6 +318,7 @@ export function IndustryDeviceDetail() {
                       <th>Channel</th>
                       <th>Connected Appliance</th>
                       <th>Appliance Power</th>
+                      <th>Cumulative kWh</th>
                       <th>Live Readings</th>
                       <th>Risk</th>
                     </tr>
@@ -331,6 +358,16 @@ export function IndustryDeviceDetail() {
                           ) : (
                             '—'
                           )}
+                        </td>
+                        <td>
+                          <strong>
+                            {ch.live_state
+                              ? formatMetric(ch.live_state.energy, 'kWh', 3)
+                              : '—'}
+                          </strong>
+                          <div className="cell-secondary">
+                            {ch.live_state?.meter_generation || ''}
+                          </div>
                         </td>
                         <td>
                           {ch.live_state ? (
@@ -442,15 +479,19 @@ export function IndustryDeviceDetail() {
                 </span>
               </div>
               <div className="side-info-item">
-                <span className="meta-label">Today&apos;s Consumer Energy</span>
+                <span className="meta-label">Main Device Meter (Cumulative)</span>
                 <strong>
-                  {formatMetric(device.consumer.today_energy_kwh, 'kWh', 3)}
+                  {device.consumer.main_device_energy_kwh !== null
+                    ? formatMetric(device.consumer.main_device_energy_kwh, 'kWh', 3)
+                    : '—'}
                 </strong>
               </div>
               <div className="side-info-item">
-                <span className="meta-label">This Month&apos;s Consumer Energy</span>
+                <span className="meta-label">Monitored Channels (Cumulative)</span>
                 <strong>
-                  {formatMetric(device.consumer.monthly_energy_kwh, 'kWh', 3)}
+                  {device.consumer.channel_energy_kwh !== null
+                    ? formatMetric(device.consumer.channel_energy_kwh, 'kWh', 3)
+                    : '—'}
                 </strong>
               </div>
             </div>

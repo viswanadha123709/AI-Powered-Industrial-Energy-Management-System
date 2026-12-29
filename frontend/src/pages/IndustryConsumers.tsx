@@ -80,7 +80,7 @@ export function IndustryConsumers() {
                 <tr>
                   <th>Consumer</th>
                   <th>Devices</th>
-                  <th>Energy Usage</th>
+                  <th>Cumulative Energy (kWh)</th>
                   <th>Registered Devices</th>
                   <th>Joined</th>
                 </tr>
@@ -104,10 +104,16 @@ export function IndustryConsumers() {
                     </td>
                     <td>
                       <div className="cell-primary">
-                        Today: {formatMetric(consumer.today_energy_kwh, 'kWh', 3)}
+                        Main Meter:{' '}
+                        {consumer.main_device_energy_kwh !== null
+                          ? formatMetric(consumer.main_device_energy_kwh, 'kWh', 3)
+                          : '—'}
                       </div>
                       <div className="cell-secondary">
-                        Month: {formatMetric(consumer.monthly_energy_kwh, 'kWh', 3)}
+                        Channels:{' '}
+                        {consumer.channel_energy_kwh !== null
+                          ? formatMetric(consumer.channel_energy_kwh, 'kWh', 3)
+                          : '—'}
                       </div>
                     </td>
                     <td>

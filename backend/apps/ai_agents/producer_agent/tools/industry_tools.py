@@ -1,15 +1,13 @@
 from django.db import DatabaseError
 from django.db.models import Q
-from django.utils import timezone
 from langchain_core.tools import tool
 
 from apps.accounts.models import Customer
 from apps.consumer_panel.models import (
     ChannelLiveState,
-    DailyEnergySummary,
     Device,
     DeviceCommand,
-    MonthlyEnergySummary,
+    DeviceLiveState,
 )
 from apps.producer_panel.models import Battery, Producer
 from apps.producer_panel.services import (
@@ -35,7 +33,7 @@ def _find_device_by_identifier(device_identifier):
         Device.objects.filter(
             Q(device_id__iexact=cleaned) | Q(name__iexact=cleaned)
         )
-        .select_related("customer__user")
+        .select_related("customer__user", "live_state")
         .prefetch_related("channels__live_state", "channels__appliance")
         .first()
     )
@@ -50,36 +48,43 @@ def create_industry_tools(industry):
 
     @tool
     def get_all_consumers() -> str:
-        """List all registered consumers with their email, device counts, and energy summaries."""
+        """List all registered consumers with their email, device counts, and cumulative main/channel kWh."""
         try:
             customers = list(
                 Customer.objects.select_related("user")
-                .prefetch_related("devices")
+                .prefetch_related("devices__live_state")
                 .order_by("id")
             )
             if not customers:
                 return "No consumers are registered in IEMS yet."
 
-            today = timezone.localdate()
             lines = []
             for cust in customers:
                 devices = list(cust.devices.all())
                 online_count = sum(
                     1 for d in devices if d.status == Device.Status.ONLINE
                 )
-                daily = DailyEnergySummary.objects.filter(
-                    customer=cust, date=today
-                ).first()
-                monthly = MonthlyEnergySummary.objects.filter(
-                    customer=cust, month=today.month, year=today.year
-                ).first()
-                daily_kwh = daily.total_energy if daily is not None else 0.0
-                monthly_kwh = monthly.total_energy if monthly is not None else 0.0
+                main_total = 0.0
+                has_main = False
+                for dev in devices:
+                    main_live = getattr(dev, "live_state", None)
+                    if main_live is not None and main_live.energy is not None:
+                        main_total += main_live.energy
+                        has_main = True
+
+                ch_states = ChannelLiveState.objects.filter(
+                    channel__device__customer=cust,
+                    energy__isnull=False,
+                )
+                ch_total = round(sum(s.energy for s in ch_states), 4) if ch_states else None
+                main_text = f"{round(main_total, 4)} kWh" if has_main else "not reported"
+                ch_text = f"{ch_total} kWh" if ch_total is not None else "not reported"
+
                 lines.append(
                     f"- {cust.user.first_name or cust.user.email} "
                     f"(id={cust.id}, email={cust.user.email}, "
                     f"devices={len(devices)}, online={online_count}, "
-                    f"today={daily_kwh} kWh, month={monthly_kwh} kWh)"
+                    f"main_cumulative_energy={main_text}, channel_cumulative_energy={ch_text})"
                 )
             return "\n".join(lines)
         except DatabaseError:
@@ -99,7 +104,7 @@ def create_industry_tools(industry):
                     | Q(user__first_name__icontains=cleaned)
                 )
                 .select_related("user")
-                .prefetch_related("devices")
+                .prefetch_related("devices__live_state")
             )
             if not customers:
                 return f"No consumer found matching '{cleaned}'."
@@ -114,11 +119,17 @@ def create_industry_tools(industry):
                     continue
                 for dev in devices:
                     supply = "enabled" if dev.supply_enabled else "disabled"
+                    main_live = getattr(dev, "live_state", None)
+                    main_kwh = (
+                        _format_value(main_live.energy, "kWh")
+                        if main_live is not None
+                        else "not reported"
+                    )
                     lines.append(
                         f"- {cust.user.first_name} ({cust.user.email}) -> "
                         f"{dev.device_id} '{dev.name}' [status={dev.status}, "
                         f"approval={dev.approval_status}, supply={supply}, "
-                        f"power_status={dev.power_status}]"
+                        f"power_status={dev.power_status}, main_cumulative_energy={main_kwh}]"
                     )
             return "\n".join(lines)
         except DatabaseError:
@@ -126,10 +137,10 @@ def create_industry_tools(industry):
 
     @tool
     def get_all_devices() -> str:
-        """List all ESP32 devices registered across IEMS with consumer owner, approval, supply, and live power."""
+        """List all ESP32 devices registered across IEMS with owner, approval, supply, main energy, and live power."""
         try:
             devices = list(
-                Device.objects.select_related("customer__user")
+                Device.objects.select_related("customer__user", "live_state")
                 .prefetch_related("channels__live_state")
                 .order_by("id")
             )
@@ -138,21 +149,16 @@ def create_industry_tools(industry):
 
             lines = []
             for dev in devices:
-                total_power = 0.0
-                has_power = False
-                for ch in dev.channels.all():
-                    live = getattr(ch, "live_state", None)
-                    if live is not None and live.power is not None:
-                        total_power += live.power
-                        has_power = True
-
-                power_text = f"{round(total_power, 2)} W" if has_power else "not reported"
+                main_live = getattr(dev, "live_state", None)
+                main_energy = _format_value(main_live.energy, "kWh") if main_live else "not reported"
+                main_power = _format_value(main_live.power, "W") if main_live else "not reported"
                 supply_text = "enabled" if dev.supply_enabled else "disabled"
                 lines.append(
                     f"- {dev.device_id} '{dev.name}' | owner: {dev.customer.user.first_name} "
                     f"({dev.customer.user.email}) | status={dev.status} | "
                     f"approval={dev.approval_status} | supply={supply_text} | "
-                    f"power_status={dev.power_status} | live_power={power_text}"
+                    f"power_status={dev.power_status} | main_cumulative_energy={main_energy} | "
+                    f"main_power={main_power}"
                 )
             return "\n".join(lines)
         except DatabaseError:
@@ -160,18 +166,31 @@ def create_industry_tools(industry):
 
     @tool
     def get_device_details(device_id: str) -> str:
-        """Get complete details for a device (device info, owner consumer info, channels, appliances, and live readings)."""
+        """Get complete details for a device (main connection cumulative kWh, owner consumer info, channels, appliances)."""
         try:
             device = _find_device_by_identifier(device_id)
             if device is None:
                 return f"No device found with ID or name '{device_id}'."
 
             supply_text = "enabled" if device.supply_enabled else "disabled"
+            main_live = getattr(device, "live_state", None)
+            main_text = (
+                f"cumulative_energy={_format_value(main_live.energy, 'kWh')}, "
+                f"V={_format_value(main_live.voltage, 'V')}, "
+                f"I={_format_value(main_live.current, 'A')}, "
+                f"P={_format_value(main_live.power, 'W')}, "
+                f"PF={_format_value(main_live.power_factor)}, "
+                f"generation={main_live.meter_generation}, "
+                f"updated_at={main_live.updated_at.isoformat()}"
+                if main_live is not None
+                else "no main meter readings recorded yet"
+            )
             lines = [
                 f"Device: {device.device_id} ('{device.name}')",
                 f"Consumer: {device.customer.user.first_name} ({device.customer.user.email})",
                 f"Status: {device.status} | Approval: {device.approval_status} | "
                 f"Supply: {supply_text} | Confirmed Power: {device.power_status}",
+                f"Main Connection Meter: {main_text}",
                 f"Last Seen: {device.last_seen_at.isoformat() if device.last_seen_at else 'never'}",
             ]
 
@@ -190,10 +209,10 @@ def create_industry_tools(industry):
                     )
                     live = getattr(ch, "live_state", None)
                     live_text = (
+                        f"cumulative_energy={_format_value(live.energy, 'kWh')}, "
                         f"V={_format_value(live.voltage, 'V')}, "
                         f"I={_format_value(live.current, 'A')}, "
-                        f"P={_format_value(live.power, 'W')}, "
-                        f"E={_format_value(live.energy, 'kWh')}"
+                        f"P={_format_value(live.power, 'W')}"
                         if live is not None
                         else "no readings"
                     )
@@ -234,23 +253,29 @@ def create_industry_tools(industry):
 
     @tool
     def get_device_live_readings(device_id: str = "") -> str:
-        """Retrieve latest live sensor readings (voltage, current, power, energy, temperature) for a device or all devices."""
+        """Retrieve latest main device and channel live readings (cumulative kWh, V, A, W, PF, temp)."""
         try:
-            qs = (
-                ChannelLiveState.objects.select_related(
-                    "channel", "channel__device", "channel__device__customer__user"
-                )
-                .order_by("-updated_at")
-            )
             cleaned = (device_id or "").strip()
+            dev_qs = DeviceLiveState.objects.select_related(
+                "device", "device__customer__user"
+            ).order_by("-updated_at")
+            ch_qs = ChannelLiveState.objects.select_related(
+                "channel", "channel__device", "channel__device__customer__user"
+            ).order_by("-updated_at")
+
             if cleaned:
-                qs = qs.filter(
+                dev_qs = dev_qs.filter(
+                    Q(device__device_id__iexact=cleaned)
+                    | Q(device__name__iexact=cleaned)
+                )
+                ch_qs = ch_qs.filter(
                     Q(channel__device__device_id__iexact=cleaned)
                     | Q(channel__device__name__iexact=cleaned)
                 )
 
-            states = list(qs)
-            if not states:
+            dev_states = list(dev_qs)
+            ch_states = list(ch_qs)
+            if not dev_states and not ch_states:
                 return (
                     f"No live sensor readings found for '{cleaned}'."
                     if cleaned
@@ -258,15 +283,28 @@ def create_industry_tools(industry):
                 )
 
             lines = []
-            for state in states:
+            for d_state in dev_states:
+                dev = d_state.device
+                lines.append(
+                    f"- MAIN {dev.device_id} (owner={dev.customer.user.email}): "
+                    f"cumulative_energy={_format_value(d_state.energy, 'kWh')}, "
+                    f"voltage={_format_value(d_state.voltage, 'V')}, "
+                    f"current={_format_value(d_state.current, 'A')}, "
+                    f"power={_format_value(d_state.power, 'W')}, "
+                    f"power_factor={_format_value(d_state.power_factor)}, "
+                    f"generation={d_state.meter_generation}, "
+                    f"updated_at={d_state.updated_at.isoformat()}"
+                )
+
+            for state in ch_states:
                 dev = state.channel.device
                 lines.append(
                     f"- {dev.device_id} / {state.channel.channel_id} "
                     f"(owner={dev.customer.user.email}): "
+                    f"cumulative_energy={_format_value(state.energy, 'kWh')}, "
                     f"voltage={_format_value(state.voltage, 'V')}, "
                     f"current={_format_value(state.current, 'A')}, "
                     f"power={_format_value(state.power, 'W')}, "
-                    f"energy={_format_value(state.energy, 'kWh')}, "
                     f"temperature={_format_value(state.temperature, 'C')}, "
                     f"risk={state.risk_status}, updated_at={state.updated_at.isoformat()}"
                 )
@@ -276,7 +314,7 @@ def create_industry_tools(industry):
 
     @tool
     def get_device_appliances(device_id: str) -> str:
-        """List connected appliances on a device for read-only Industry monitoring."""
+        """List connected appliances on a device with cumulative kWh for read-only Industry monitoring."""
         try:
             device = _find_device_by_identifier(device_id)
             if device is None:
@@ -286,9 +324,12 @@ def create_industry_tools(industry):
             for ch in device.channels.all().order_by("channel_number", "id"):
                 appliance = getattr(ch, "appliance", None)
                 if appliance is not None:
+                    live = getattr(ch, "live_state", None)
+                    kwh = _format_value(live.energy, "kWh") if live else "not reported"
                     lines.append(
                         f"- {appliance.name} ({appliance.appliance_type}) on {ch.channel_id}: "
                         f"rated_power={_format_value(appliance.rated_power, 'W')}, "
+                        f"cumulative_energy={kwh}, "
                         f"power_status={appliance.power_status} (monitor-only for Industry)"
                     )
             if not lines:

@@ -10,6 +10,7 @@ from apps.consumer_panel.models import (
     Device,
     DeviceChannel,
     DeviceCommand,
+    DeviceLiveState,
 )
 
 from .models import BatteryReading
@@ -164,6 +165,14 @@ class IndustryPanelTests(APITestCase):
             power=75.9,
             energy=1.5,
         )
+        DeviceLiveState.objects.create(
+            device_id=dev_a_pk,
+            voltage=230.0,
+            current=4.2,
+            power=966.0,
+            energy=108.25,
+            power_factor=0.99,
+        )
 
         # Customer B registers ESP002
         self._login_and_auth("cust_b@example.com", "CustomerPass@123")
@@ -191,10 +200,12 @@ class IndustryPanelTests(APITestCase):
         self.assertEqual(devices_resp.status_code, status.HTTP_200_OK)
         self.assertEqual(len(devices_resp.data), 2)
 
-        # Device detail exposes consumer side-panel info and read-only channels/appliances
+        # Device detail exposes consumer side-panel info, main cumulative kWh, and read-only channels/appliances
         detail_resp = self.client.get(reverse("industry-devices-detail", args=[dev_a_pk]))
         self.assertEqual(detail_resp.status_code, status.HTTP_200_OK)
         self.assertEqual(detail_resp.data["consumer"]["email"], "cust_a@example.com")
+        self.assertEqual(detail_resp.data["device_live_state"]["energy"], 108.25)
+        self.assertEqual(detail_resp.data["channels"][0]["live_state"]["energy"], 1.5)
         self.assertEqual(detail_resp.data["channels"][0]["appliance"]["name"], "Cooling Fan")
 
         # Industry CANNOT issue STOP on unapproved device

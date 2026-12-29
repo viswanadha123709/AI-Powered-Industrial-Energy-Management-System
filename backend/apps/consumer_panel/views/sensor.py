@@ -1,5 +1,9 @@
-from ..models import ChannelLiveState, SensorReading
-from ..serializers import ChannelLiveStateSerializer, SensorReadingSerializer
+from ..models import ChannelLiveState, DeviceLiveState, SensorReading
+from ..serializers import (
+    ChannelLiveStateSerializer,
+    DeviceLiveStateSerializer,
+    SensorReadingSerializer,
+)
 from .base import ConsumerReadOnlyViewSet
 
 
@@ -18,4 +22,13 @@ class ChannelLiveStateViewSet(ConsumerReadOnlyViewSet):
     def get_queryset(self):
         return ChannelLiveState.objects.filter(
             channel__device__customer=self.get_customer()
-        )
+        ).select_related("channel", "channel__device")
+
+
+class DeviceLiveStateViewSet(ConsumerReadOnlyViewSet):
+    serializer_class = DeviceLiveStateSerializer
+
+    def get_queryset(self):
+        return DeviceLiveState.objects.filter(
+            device__customer=self.get_customer()
+        ).select_related("device")

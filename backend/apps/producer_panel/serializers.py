@@ -1,15 +1,12 @@
 import math
 
-from django.utils import timezone
 from rest_framework import serializers
 
 from apps.accounts.models import Customer
 from apps.consumer_panel.models import (
     ChannelLiveState,
-    DailyEnergySummary,
     Device,
     DeviceCommand,
-    MonthlyEnergySummary,
 )
 
 from .models import Battery, BatteryReading, Producer
@@ -24,6 +21,50 @@ def validate_non_negative_finite(value, field_label):
     if value < 0:
         raise serializers.ValidationError(f"{field_label} cannot be negative.")
     return value
+
+
+def _serialize_device_live_state(device):
+    """Serialize main connection DeviceLiveState without falling back to channel sums."""
+    live = getattr(device, "live_state", None)
+    if live is None:
+        return None
+    return {
+        "voltage": live.voltage,
+        "current": live.current,
+        "power": live.power,
+        "energy": live.energy,
+        "power_factor": live.power_factor,
+        "meter_generation": live.meter_generation,
+        "last_sequence_number": live.last_sequence_number,
+        "last_reading_at": live.last_reading_at,
+        "updated_at": live.updated_at,
+    }
+
+
+def _sum_customer_main_energy(customer):
+    """Return sum of cumulative main-meter DeviceLiveState energy across a customer's devices."""
+    total = 0.0
+    has_meter = False
+    for dev in customer.devices.all():
+        live = getattr(dev, "live_state", None)
+        if live is not None and live.energy is not None:
+            total += live.energy
+            has_meter = True
+    return round(total, 4) if has_meter else None
+
+
+def _sum_customer_channel_energy(customer):
+    """Return sum of cumulative ChannelLiveState energy across a customer's monitored channels."""
+    states = ChannelLiveState.objects.filter(
+        channel__device__customer=customer,
+        energy__isnull=False,
+    )
+    total = 0.0
+    has_meter = False
+    for state in states:
+        total += state.energy
+        has_meter = True
+    return round(total, 4) if has_meter else None
 
 
 class ProducerSerializer(serializers.ModelSerializer):
@@ -158,8 +199,8 @@ class IndustryConsumerSerializer(serializers.ModelSerializer):
     device_count = serializers.SerializerMethodField()
     online_device_count = serializers.SerializerMethodField()
     approved_device_count = serializers.SerializerMethodField()
-    today_energy_kwh = serializers.SerializerMethodField()
-    monthly_energy_kwh = serializers.SerializerMethodField()
+    main_device_energy_kwh = serializers.SerializerMethodField()
+    channel_energy_kwh = serializers.SerializerMethodField()
     devices = serializers.SerializerMethodField()
 
     class Meta:
@@ -173,8 +214,8 @@ class IndustryConsumerSerializer(serializers.ModelSerializer):
             "device_count",
             "online_device_count",
             "approved_device_count",
-            "today_energy_kwh",
-            "monthly_energy_kwh",
+            "main_device_energy_kwh",
+            "channel_energy_kwh",
             "devices",
         ]
         read_only_fields = fields
@@ -188,23 +229,16 @@ class IndustryConsumerSerializer(serializers.ModelSerializer):
     def get_approved_device_count(self, obj):
         return obj.devices.filter(is_industry_approved=True).count()
 
-    def get_today_energy_kwh(self, obj):
-        today = timezone.localdate()
-        summary = DailyEnergySummary.objects.filter(customer=obj, date=today).first()
-        return summary.total_energy if summary is not None else 0.0
+    def get_main_device_energy_kwh(self, obj):
+        return _sum_customer_main_energy(obj)
 
-    def get_monthly_energy_kwh(self, obj):
-        today = timezone.localdate()
-        summary = MonthlyEnergySummary.objects.filter(
-            customer=obj,
-            month=today.month,
-            year=today.year,
-        ).first()
-        return summary.total_energy if summary is not None else 0.0
+    def get_channel_energy_kwh(self, obj):
+        return _sum_customer_channel_energy(obj)
 
     def get_devices(self, obj):
         items = []
         for dev in obj.devices.all().order_by("id"):
+            main_live = getattr(dev, "live_state", None)
             items.append(
                 {
                     "id": dev.id,
@@ -215,6 +249,7 @@ class IndustryConsumerSerializer(serializers.ModelSerializer):
                     "approval_status": dev.approval_status,
                     "is_industry_approved": dev.is_industry_approved,
                     "supply_enabled": dev.supply_enabled,
+                    "main_energy_kwh": main_live.energy if main_live is not None else None,
                     "last_seen_at": dev.last_seen_at,
                 }
             )
@@ -231,6 +266,8 @@ class IndustryDeviceSerializer(serializers.ModelSerializer):
         source="customer.user.email",
         read_only=True,
     )
+    main_live_state = serializers.SerializerMethodField()
+    total_channel_energy = serializers.SerializerMethodField()
     latest_reading = serializers.SerializerMethodField()
     latest_command = serializers.SerializerMethodField()
     channel_count = serializers.SerializerMethodField()
@@ -254,6 +291,8 @@ class IndustryDeviceSerializer(serializers.ModelSerializer):
             "last_seen_at",
             "channel_count",
             "appliance_count",
+            "main_live_state",
+            "total_channel_energy",
             "latest_reading",
             "latest_command",
             "created_at",
@@ -270,7 +309,36 @@ class IndustryDeviceSerializer(serializers.ModelSerializer):
                 count += 1
         return count
 
+    def get_main_live_state(self, obj):
+        return _serialize_device_live_state(obj)
+
+    def get_total_channel_energy(self, obj):
+        total = 0.0
+        has_energy = False
+        for ch in obj.channels.all():
+            live = getattr(ch, "live_state", None)
+            if live is not None and live.energy is not None:
+                total += live.energy
+                has_energy = True
+        return round(total, 4) if has_energy else None
+
     def get_latest_reading(self, obj):
+        # Prefer the main connection live state when available, or fall back to channel live state.
+        main = _serialize_device_live_state(obj)
+        if main is not None:
+            return {
+                "channel_id": "MAIN",
+                "voltage": main["voltage"],
+                "current": main["current"],
+                "power": main["power"],
+                "energy": main["energy"],
+                "temperature": None,
+                "frequency": None,
+                "power_factor": main["power_factor"],
+                "risk_status": "normal",
+                "updated_at": main["updated_at"],
+            }
+
         live = (
             ChannelLiveState.objects.filter(channel__device=obj)
             .select_related("channel")
@@ -305,6 +373,7 @@ class IndustryDeviceSerializer(serializers.ModelSerializer):
 
 class IndustryDeviceDetailSerializer(IndustryDeviceSerializer):
     consumer = serializers.SerializerMethodField()
+    device_live_state = serializers.SerializerMethodField()
     channels = serializers.SerializerMethodField()
     recent_commands = serializers.SerializerMethodField()
     total_live_power = serializers.SerializerMethodField()
@@ -312,6 +381,7 @@ class IndustryDeviceDetailSerializer(IndustryDeviceSerializer):
     class Meta(IndustryDeviceSerializer.Meta):
         fields = IndustryDeviceSerializer.Meta.fields + [
             "consumer",
+            "device_live_state",
             "channels",
             "recent_commands",
             "total_live_power",
@@ -320,22 +390,18 @@ class IndustryDeviceDetailSerializer(IndustryDeviceSerializer):
 
     def get_consumer(self, obj):
         customer = obj.customer
-        today = timezone.localdate()
-        daily = DailyEnergySummary.objects.filter(customer=customer, date=today).first()
-        monthly = MonthlyEnergySummary.objects.filter(
-            customer=customer,
-            month=today.month,
-            year=today.year,
-        ).first()
         return {
             "id": customer.id,
             "name": customer.user.first_name,
             "email": customer.user.email,
             "age": customer.age,
             "created_at": customer.created_at,
-            "today_energy_kwh": daily.total_energy if daily is not None else 0.0,
-            "monthly_energy_kwh": monthly.total_energy if monthly is not None else 0.0,
+            "main_device_energy_kwh": _sum_customer_main_energy(customer),
+            "channel_energy_kwh": _sum_customer_channel_energy(customer),
         }
+
+    def get_device_live_state(self, obj):
+        return _serialize_device_live_state(obj)
 
     def get_channels(self, obj):
         result = []
@@ -359,6 +425,8 @@ class IndustryDeviceDetailSerializer(IndustryDeviceSerializer):
                             "frequency": live.frequency,
                             "power_factor": live.power_factor,
                             "risk_status": live.risk_status,
+                            "meter_generation": live.meter_generation,
+                            "last_reading_at": live.last_reading_at,
                             "updated_at": live.updated_at,
                         }
                         if live is not None
@@ -387,6 +455,11 @@ class IndustryDeviceDetailSerializer(IndustryDeviceSerializer):
         return IndustryDeviceCommandSerializer(cmds, many=True).data
 
     def get_total_live_power(self, obj):
+        # Prefer the main meter power if reported; otherwise sum monitored channels.
+        main = getattr(obj, "live_state", None)
+        if main is not None and main.power is not None:
+            return main.power
+
         total = 0.0
         has_power = False
         for ch in obj.channels.all():

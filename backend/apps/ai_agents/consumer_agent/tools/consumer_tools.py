@@ -9,6 +9,7 @@ from apps.consumer_panel.models import (
     DailyEnergySummary,
     Device,
     DeviceCommand,
+    DeviceLiveState,
     MonthlyEnergySummary,
 )
 from apps.consumer_panel.services import validate_channel_for_appliance_command
@@ -52,7 +53,7 @@ def _format_channel_sensor_summary(channel):
         f"current={_format_value(live_state.current, 'A')}, "
         f"power={_format_value(live_state.power, 'W')}, "
         f"temperature={_format_value(live_state.temperature, 'C')}, "
-        f"energy={_format_value(live_state.energy, 'kWh')}, "
+        f"cumulative_energy={_format_value(live_state.energy, 'kWh')}, "
         f"frequency={_format_value(live_state.frequency, 'Hz')}, "
         f"power_factor={_format_value(live_state.power_factor)}, "
         f"risk={live_state.risk_status}, "
@@ -124,7 +125,7 @@ def create_consumer_tools(customer):
 
     @tool
     def get_appliances() -> str:
-        """List all appliances registered under the logged-in customer's account."""
+        """List all appliances registered under the logged-in customer's account with cumulative kWh."""
         try:
             has_devices = Device.objects.filter(customer=customer).exists()
             if not has_devices:
@@ -132,7 +133,7 @@ def create_consumer_tools(customer):
 
             appliances = list(
                 Appliance.objects.filter(customer=customer)
-                .select_related("channel", "channel__device")
+                .select_related("channel", "channel__device", "channel__live_state")
                 .order_by("id")
             )
         except DatabaseError:
@@ -144,6 +145,8 @@ def create_consumer_tools(customer):
         lines = []
         for item in appliances:
             device = item.channel.device
+            live = getattr(item.channel, "live_state", None)
+            energy_val = live.energy if live is not None else None
             controllable_text = "controllable" if item.is_controllable else "monitor-only"
             supply_text = "supply_enabled" if device.supply_enabled else "supply_disabled"
             lines.append(
@@ -151,13 +154,14 @@ def create_consumer_tools(customer):
                 f"device: {device.device_id} [{device.status}, approval={device.approval_status}, {supply_text}], "
                 f"channel: {item.channel.channel_id}, "
                 f"rated_power: {_format_value(item.rated_power, 'W')}, "
+                f"cumulative_energy: {_format_value(energy_val, 'kWh')}, "
                 f"power_status: {item.power_status}, {controllable_text})"
             )
         return "\n".join(lines)
 
     @tool
     def get_appliance_status(appliance_name: str) -> str:
-        """Check the current confirmed power status (ON, OFF, or UNKNOWN) and latest sensor readings of a customer's appliance."""
+        """Check the current confirmed power status (ON, OFF, or UNKNOWN), cumulative kWh, and latest sensor readings of a customer's appliance."""
         cleaned_name = (appliance_name or "").strip()
         if not cleaned_name:
             return "Please provide an appliance name to check."
@@ -190,12 +194,18 @@ def create_consumer_tools(customer):
 
     @tool
     def get_live_readings(appliance_name: str = "") -> str:
-        """Retrieve the latest voltage, current, power, temperature, energy, frequency, and power factor readings for the customer's devices."""
+        """Retrieve latest main home/device connection readings and individual channel readings (cumulative kWh, V, A, W, PF, temp)."""
         cleaned_name = (appliance_name or "").strip()
 
         try:
             if not Device.objects.filter(customer=customer).exists():
                 return "You do not have any registered devices yet."
+
+            device_states = list(
+                DeviceLiveState.objects.filter(device__customer=customer)
+                .select_related("device")
+                .order_by("-updated_at")
+            )
 
             queryset = (
                 ChannelLiveState.objects.filter(channel__device__customer=customer)
@@ -213,30 +223,48 @@ def create_consumer_tools(customer):
         except DatabaseError:
             return "Unable to retrieve live sensor readings right now due to a database error."
 
-        if not live_states:
+        lines = []
+        if not cleaned_name and device_states:
+            lines.append("Main Connection Meters (DeviceLiveState):")
+            for d_state in device_states:
+                dev = d_state.device
+                lines.append(
+                    f"- Main Device {dev.device_id} ('{dev.name}') [{dev.status}]: "
+                    f"cumulative_energy={_format_value(d_state.energy, 'kWh')}, "
+                    f"voltage={_format_value(d_state.voltage, 'V')}, "
+                    f"current={_format_value(d_state.current, 'A')}, "
+                    f"power={_format_value(d_state.power, 'W')}, "
+                    f"power_factor={_format_value(d_state.power_factor)}, "
+                    f"generation={d_state.meter_generation}, "
+                    f"updated_at={d_state.updated_at.isoformat()}"
+                )
+
+        if live_states:
+            lines.append("Individual Channel / Appliance Meters (ChannelLiveState):")
+            for state in live_states:
+                channel = state.channel
+                device = channel.device
+                appliance = getattr(channel, "appliance", None)
+                if appliance is not None:
+                    label = f"{appliance.name} ({channel.channel_id})"
+                else:
+                    label = f"{channel.name} ({channel.channel_id})"
+
+                lines.append(
+                    f"- {label} on {device.device_id} [{device.status}]: "
+                    f"{_format_channel_sensor_summary(channel)}"
+                )
+
+        if not lines:
             if cleaned_name:
                 return f"No live sensor readings found for '{cleaned_name}'."
             return "No live sensor readings are available yet."
 
-        lines = []
-        for state in live_states:
-            channel = state.channel
-            device = channel.device
-            appliance = getattr(channel, "appliance", None)
-            if appliance is not None:
-                label = f"{appliance.name} ({channel.channel_id})"
-            else:
-                label = f"{channel.name} ({channel.channel_id})"
-
-            lines.append(
-                f"- {label} on {device.device_id} [{device.status}]: "
-                f"{_format_channel_sensor_summary(channel)}"
-            )
         return "\n".join(lines)
 
     @tool
     def get_daily_usage() -> str:
-        """Retrieve today's total energy consumption (kWh) for the logged-in customer."""
+        """Report legacy daily summary if recorded, and explain that live energy now uses hardware cumulative kWh."""
         today = timezone.localdate()
 
         try:
@@ -247,31 +275,34 @@ def create_consumer_tools(customer):
                 customer=customer,
                 date=today,
             ).first()
-
-            if summary is None:
-                latest_summary = (
-                    DailyEnergySummary.objects.filter(customer=customer)
-                    .order_by("-date")
-                    .first()
-                )
-                if latest_summary is not None:
-                    return (
-                        f"No energy usage data has been recorded for today ({today.isoformat()}) yet. "
-                        f"Most recent recorded day was {latest_summary.date.isoformat()} "
-                        f"with {latest_summary.total_energy} kWh."
-                    )
-                return f"No energy usage data has been recorded for today ({today.isoformat()}) yet."
+            main_states = list(
+                DeviceLiveState.objects.filter(device__customer=customer)
+                .select_related("device")
+                .order_by("id")
+            )
         except DatabaseError:
-            return "Unable to retrieve today's energy usage right now due to a database error."
+            return "Unable to retrieve energy information right now due to a database error."
 
-        return (
-            f"Today's ({today.isoformat()}) energy consumption is "
-            f"{summary.total_energy} kWh (last updated: {summary.updated_at.isoformat()})."
-        )
+        notes = [
+            "Daily consumption is no longer calculated from raw readings in Django. "
+            "Hardware meters maintain cumulative energy (kWh) at two independent levels: "
+            "main home/device connection and individual appliances."
+        ]
+        if summary is not None:
+            notes.append(
+                f"Legacy stored daily summary for {today.isoformat()}: {summary.total_energy} kWh."
+            )
+        if main_states:
+            for d_state in main_states:
+                notes.append(
+                    f"Main device {d_state.device.device_id} cumulative meter reading: "
+                    f"{_format_value(d_state.energy, 'kWh')} (not a single-day total)."
+                )
+        return " ".join(notes)
 
     @tool
     def get_monthly_usage() -> str:
-        """Retrieve the current month's and previous month's energy consumption (kWh) for the logged-in customer."""
+        """Report legacy monthly summary if recorded, and explain that live energy now uses hardware cumulative kWh."""
         today = timezone.localdate()
         if today.month == 1:
             prev_month = 12
@@ -295,38 +326,23 @@ def create_consumer_tools(customer):
                 year=prev_year,
             ).first()
         except DatabaseError:
-            return "Unable to retrieve monthly energy usage right now due to a database error."
+            return "Unable to retrieve monthly energy information right now due to a database error."
 
-        if current_summary is None and previous_summary is None:
-            return (
-                f"No monthly energy summary has been recorded for "
-                f"{today.year}-{today.month:02d} yet."
-            )
-
-        parts = []
+        notes = [
+            "Monthly consumption is no longer calculated from raw readings in Django; "
+            "live monitoring tracks hardware-reported cumulative kWh on main devices and channels."
+        ]
         if current_summary is not None:
-            parts.append(
-                f"Current month ({today.year}-{today.month:02d}) energy consumption is "
-                f"{current_summary.total_energy} kWh "
-                f"(last updated: {current_summary.updated_at.isoformat()})."
+            notes.append(
+                f"Legacy stored monthly summary ({today.year}-{today.month:02d}): "
+                f"{current_summary.total_energy} kWh."
             )
-        else:
-            parts.append(
-                f"No energy consumption has been recorded for the current month "
-                f"({today.year}-{today.month:02d}) yet."
-            )
-
         if previous_summary is not None:
-            parts.append(
-                f"Previous month ({prev_year}-{prev_month:02d}) energy consumption was "
+            notes.append(
+                f"Legacy previous month ({prev_year}-{prev_month:02d}): "
                 f"{previous_summary.total_energy} kWh."
             )
-
-        if current_summary is not None and previous_summary is not None:
-            diff = round(current_summary.total_energy - previous_summary.total_energy, 4)
-            parts.append(f"Difference compared to previous month: {diff:+} kWh.")
-
-        return " ".join(parts)
+        return " ".join(notes)
 
     @tool
     def get_alerts() -> str:

@@ -12,7 +12,11 @@ from .hardware import (
     get_device_commands,
     receive_sensor_data,
 )
-from .sensor import ChannelLiveStateViewSet, SensorReadingViewSet
+from .sensor import (
+    ChannelLiveStateViewSet,
+    DeviceLiveStateViewSet,
+    SensorReadingViewSet,
+)
 from .threshold import ApplianceThresholdViewSet
 
 __all__ = [
@@ -23,6 +27,7 @@ __all__ = [
     "ApplianceViewSet",
     "SensorReadingViewSet",
     "ChannelLiveStateViewSet",
+    "DeviceLiveStateViewSet",
     "ApplianceThresholdViewSet",
     "FaultEventViewSet",
     "AlertViewSet",

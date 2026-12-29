@@ -29,7 +29,7 @@ class IndustryConsumerViewSet(ProducerReadOnlyBaseViewSet):
     def get_queryset(self):
         return (
             Customer.objects.select_related("user")
-            .prefetch_related("devices")
+            .prefetch_related("devices__live_state")
             .order_by("id")
         )
 
@@ -39,7 +39,7 @@ class IndustryConsumerDeviceViewSet(ProducerReadOnlyBaseViewSet):
 
     def get_queryset(self):
         return (
-            Device.objects.select_related("customer__user", "approved_by")
+            Device.objects.select_related("customer__user", "approved_by", "live_state")
             .prefetch_related("channels__live_state", "channels__appliance")
             .order_by("id")
         )

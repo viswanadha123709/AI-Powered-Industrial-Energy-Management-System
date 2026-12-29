@@ -8,6 +8,7 @@ from .models import (
     Appliance,
     SensorReading,
     ChannelLiveState,
+    DeviceLiveState,
     ApplianceThreshold,
     FaultEvent,
     Alert,
@@ -157,21 +158,32 @@ class ChannelLiveStateSerializer(serializers.ModelSerializer):
             "frequency",
             "power_factor",
             "risk_status",
+            "meter_generation",
+            "last_sequence_number",
+            "last_reading_at",
             "updated_at",
         ]
-        read_only_fields = [
+        read_only_fields = fields
+
+
+class DeviceLiveStateSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = DeviceLiveState
+        fields = [
             "id",
-            "channel",
+            "device",
             "voltage",
             "current",
             "power",
             "energy",
-            "temperature",
-            "frequency",
             "power_factor",
-            "risk_status",
+            "meter_generation",
+            "last_sequence_number",
+            "last_reading_at",
             "updated_at",
         ]
+        read_only_fields = fields
 
 
 class ApplianceThresholdSerializer(serializers.ModelSerializer):

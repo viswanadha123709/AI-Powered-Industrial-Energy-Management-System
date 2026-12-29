@@ -8,6 +8,7 @@ from .views import (
     ApplianceViewSet,
     SensorReadingViewSet,
     ChannelLiveStateViewSet,
+    DeviceLiveStateViewSet,
     ApplianceThresholdViewSet,
     FaultEventViewSet,
     AlertViewSet,
@@ -26,6 +27,7 @@ router.register("channels", DeviceChannelViewSet, basename="channels")
 router.register("appliances", ApplianceViewSet, basename="appliances")
 router.register("readings", SensorReadingViewSet, basename="readings")
 router.register("live-state", ChannelLiveStateViewSet, basename="live-state")
+router.register("device-live-state", DeviceLiveStateViewSet, basename="device-live-state")
 router.register("thresholds", ApplianceThresholdViewSet, basename="thresholds")
 router.register("faults", FaultEventViewSet, basename="faults")
 router.register("alerts", AlertViewSet, basename="alerts")

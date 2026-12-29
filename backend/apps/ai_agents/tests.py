@@ -22,6 +22,7 @@ from apps.consumer_panel.models import (
     Device,
     DeviceChannel,
     DeviceCommand,
+    DeviceLiveState,
     FaultEvent,
     MonthlyEnergySummary,
 )
@@ -130,6 +131,14 @@ class MultiAgentAITests(APITestCase):
             is_controllable=True,
             power_status=Appliance.PowerStatus.ON,
         )
+        DeviceLiveState.objects.create(
+            device=self.device_a,
+            voltage=230.0,
+            current=4.2,
+            power=966.0,
+            energy=108.25,
+            power_factor=0.99,
+        )
         ChannelLiveState.objects.create(
             channel=self.channel_a,
             voltage=230.0,
@@ -198,7 +207,12 @@ class MultiAgentAITests(APITestCase):
         self.assertIn("50.0 Hz", live_text)
         self.assertIn("power_factor=0.98", live_text)
 
+        all_live = tools_a["get_live_readings"].invoke({})
+        self.assertIn("108.25 kWh", all_live)
+        self.assertIn("4.2 kWh", all_live)
+
         self.assertIn("4.2 kWh", tools_a["get_daily_usage"].invoke({}))
+        self.assertIn("not a single-day total", tools_a["get_daily_usage"].invoke({}))
         monthly_text = tools_a["get_monthly_usage"].invoke({})
         self.assertIn("42.5 kWh", monthly_text)
         self.assertIn("38.0 kWh", monthly_text)

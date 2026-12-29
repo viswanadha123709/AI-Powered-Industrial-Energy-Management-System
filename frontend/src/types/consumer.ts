@@ -109,6 +109,23 @@ export interface ChannelLiveState {
   frequency: number | null;
   power_factor: number | null;
   risk_status: RiskStatus;
+  meter_generation?: string;
+  last_sequence_number?: number | null;
+  last_reading_at?: string | null;
+  updated_at: string;
+}
+
+export interface DeviceLiveState {
+  id: number;
+  device: number;
+  voltage: number | null;
+  current: number | null;
+  power: number | null;
+  energy: number | null;
+  power_factor: number | null;
+  meter_generation: string;
+  last_sequence_number: number | null;
+  last_reading_at: string | null;
   updated_at: string;
 }
 

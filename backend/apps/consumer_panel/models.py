@@ -197,11 +197,6 @@ class SensorReading(models.Model):
             models.Index(fields=["channel", "timestamp"])
         ]
 
-    def clean(self):
-        # Every command must target either a device channel (consumer) or a whole device (industry).
-        if self.device is None and self.channel is None:
-            raise ValidationError("A command must target either a device or a channel.")
-
     def __str__(self):
         return f"{self.channel.channel_id} - {self.timestamp}"
 
@@ -227,15 +222,49 @@ class ChannelLiveState(models.Model):
         default="normal"
     )
 
+    meter_generation = models.CharField(max_length=100, default="generation_1")
+    last_sequence_number = models.BigIntegerField(null=True, blank=True)
+    last_reading_at = models.DateTimeField(null=True, blank=True)
+
     updated_at = models.DateTimeField(auto_now=True)
 
-    def clean(self):
-        # Every command must target either a device channel (consumer) or a whole device (industry).
-        if self.device is None and self.channel is None:
-            raise ValidationError("A command must target either a device or a channel.")
+    class Meta:
+        indexes = [
+            models.Index(fields=["channel", "updated_at"]),
+        ]
 
     def __str__(self):
         return f"Live state - {self.channel.channel_id}"
+
+
+class DeviceLiveState(models.Model):
+    """Latest electrical readings and cumulative energy for the main device/home meter."""
+
+    device = models.OneToOneField(
+        Device,
+        on_delete=models.CASCADE,
+        related_name="live_state",
+    )
+
+    voltage = models.FloatField(null=True, blank=True)
+    current = models.FloatField(null=True, blank=True)
+    power = models.FloatField(null=True, blank=True)
+    energy = models.FloatField(null=True, blank=True)
+    power_factor = models.FloatField(null=True, blank=True)
+
+    meter_generation = models.CharField(max_length=100, default="generation_1")
+    last_sequence_number = models.BigIntegerField(null=True, blank=True)
+    last_reading_at = models.DateTimeField(null=True, blank=True)
+
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["device", "updated_at"]),
+        ]
+
+    def __str__(self):
+        return f"Device live state - {self.device.device_id}"
 
 
 class ApplianceThreshold(models.Model):

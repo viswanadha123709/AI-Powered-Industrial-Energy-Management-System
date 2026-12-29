@@ -13,6 +13,7 @@ import type {
   Device,
   DeviceChannel,
   DeviceCommand,
+  DeviceLiveState,
   FaultEvent,
   MonthlyEnergySummary,
   SensorReading,
@@ -109,6 +110,13 @@ export async function fetchLiveStates(): Promise<ChannelLiveState[]> {
   const { data } = await api.get<
     ChannelLiveState[] | { results?: ChannelLiveState[] }
   >(`${BASE}/live-state/`);
+  return unwrapList(data);
+}
+
+export async function fetchDeviceLiveStates(): Promise<DeviceLiveState[]> {
+  const { data } = await api.get<
+    DeviceLiveState[] | { results?: DeviceLiveState[] }
+  >(`${BASE}/device-live-state/`);
   return unwrapList(data);
 }
 

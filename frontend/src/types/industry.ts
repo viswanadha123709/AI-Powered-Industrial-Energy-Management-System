@@ -49,6 +49,18 @@ export interface IndustryDeviceCommand {
   completed_at: string | null;
 }
 
+export interface IndustryDeviceMainLiveState {
+  voltage: number | null;
+  current: number | null;
+  power: number | null;
+  energy: number | null;
+  power_factor: number | null;
+  meter_generation: string;
+  last_sequence_number: number | null;
+  last_reading_at: string | null;
+  updated_at: string;
+}
+
 export interface IndustryDeviceLatestReading {
   channel_id: string;
   voltage: number | null;
@@ -78,6 +90,8 @@ export interface IndustryDevice {
   last_seen_at: string | null;
   channel_count: number;
   appliance_count: number;
+  main_live_state: IndustryDeviceMainLiveState | null;
+  total_channel_energy: number | null;
   latest_reading: IndustryDeviceLatestReading | null;
   latest_command: IndustryDeviceCommand | null;
   created_at: string;
@@ -92,6 +106,7 @@ export interface IndustryConsumerDeviceBrief {
   approval_status: ApprovalStatus;
   is_industry_approved: boolean;
   supply_enabled: boolean;
+  main_energy_kwh: number | null;
   last_seen_at: string | null;
 }
 
@@ -104,8 +119,8 @@ export interface IndustryConsumerSummary {
   device_count: number;
   online_device_count: number;
   approved_device_count: number;
-  today_energy_kwh: number;
-  monthly_energy_kwh: number;
+  main_device_energy_kwh: number | null;
+  channel_energy_kwh: number | null;
   devices: IndustryConsumerDeviceBrief[];
 }
 
@@ -118,6 +133,8 @@ export interface IndustryChannelLiveState {
   frequency: number | null;
   power_factor: number | null;
   risk_status: RiskStatus;
+  meter_generation?: string;
+  last_reading_at?: string | null;
   updated_at: string;
 }
 
@@ -146,12 +163,13 @@ export interface IndustryDeviceConsumerSideInfo {
   email: string;
   age: number;
   created_at: string;
-  today_energy_kwh: number;
-  monthly_energy_kwh: number;
+  main_device_energy_kwh: number | null;
+  channel_energy_kwh: number | null;
 }
 
 export interface IndustryDeviceDetail extends IndustryDevice {
   consumer: IndustryDeviceConsumerSideInfo;
+  device_live_state: IndustryDeviceMainLiveState | null;
   channels: IndustryDeviceChannelDetail[];
   recent_commands: IndustryDeviceCommand[];
   total_live_power: number | null;

@@ -19,21 +19,38 @@ from ..models import (
     Device,
     DeviceChannel,
     DeviceCommand,
+    DeviceLiveState,
     SensorReading,
 )
 from ..services import (
-    apply_consumer_energy_delta,
-    compute_cumulative_energy_delta,
-    get_previous_channel_energy,
+    sync_live_energy_state,
     trim_channel_readings,
 )
 
-ALLOWED_SENSOR_FIELDS = {
+ALLOWED_CHANNEL_SENSOR_FIELDS = {
     "voltage",
     "current",
     "power",
     "energy",
     "temperature",
+    "frequency",
+    "power_factor",
+}
+
+ALLOWED_DEVICE_ENERGY_FIELDS = {
+    "voltage",
+    "current",
+    "power",
+    "energy",
+    "total_energy",
+    "power_factor",
+}
+
+NON_NEGATIVE_FIELDS = {
+    "voltage",
+    "current",
+    "power",
+    "energy",
     "frequency",
     "power_factor",
 }
@@ -76,34 +93,149 @@ def parse_reading_timestamp(raw_timestamp):
     return parsed, None
 
 
-def validate_sensor_batch(device, readings):
-    """
-    Validate all readings in a request batch before saving anything to PostgreSQL.
-    Returns (prepared_readings, error_message).
-    """
-    prepared = []
+def parse_sequence_number(raw_value):
+    """Validate optional monotonic sequence number (non-negative integer)."""
+    if raw_value is None:
+        return None, None
+    if isinstance(raw_value, bool) or not isinstance(raw_value, int) or raw_value < 0:
+        return None, "sequence_number must be a non-negative integer."
+    return raw_value, None
 
-    for item in readings:
+
+def parse_meter_generation(raw_value):
+    """Validate optional meter_generation string."""
+    if raw_value is None:
+        return None, None
+    if not isinstance(raw_value, str) or not raw_value.strip():
+        return None, "meter_generation must be a non-empty string."
+    cleaned = raw_value.strip()
+    if len(cleaned) > 100:
+        return None, "meter_generation must be 100 characters or fewer."
+    return cleaned, None
+
+
+def validate_numeric_sensor_dict(raw_dict, allowed_fields):
+    """Validate finite, valid numeric values for device or channel metrics."""
+    if not isinstance(raw_dict, dict) or not raw_dict:
+        return None, "Sensor measurement block must be a non-empty object."
+
+    cleaned = {}
+    for field_name, value in raw_dict.items():
+        if field_name not in allowed_fields:
+            return None, f"Unknown sensor field provided: {field_name}."
+
+        target_name = "energy" if field_name == "total_energy" else field_name
+        if value is None:
+            cleaned[target_name] = None
+            continue
+
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None, f"{field_name} must be numeric."
+        if not math.isfinite(value):
+            return None, f"{field_name} must be a finite number."
+        if target_name in NON_NEGATIVE_FIELDS and value < 0:
+            return None, f"{field_name} cannot be negative."
+        if target_name == "power_factor" and value > 1.0:
+            return None, "power_factor must be between 0 and 1."
+
+        cleaned[target_name] = float(value)
+
+    if not cleaned:
+        return None, "Sensor measurement block cannot be empty."
+
+    return cleaned, None
+
+
+def validate_device_energy_payload(
+    raw_device_energy,
+    default_timestamp,
+    default_generation,
+    default_sequence,
+):
+    """Validate optional main home/device connection payload."""
+    if raw_device_energy is None:
+        return None, None
+
+    if not isinstance(raw_device_energy, dict) or not raw_device_energy:
+        return None, "device_energy must be a non-empty object."
+
+    item_ts = default_timestamp
+    if "timestamp" in raw_device_energy:
+        item_ts, ts_err = parse_reading_timestamp(raw_device_energy.get("timestamp"))
+        if ts_err is not None:
+            return None, ts_err
+
+    item_gen = default_generation
+    if "meter_generation" in raw_device_energy:
+        item_gen, gen_err = parse_meter_generation(
+            raw_device_energy.get("meter_generation")
+        )
+        if gen_err is not None:
+            return None, gen_err
+
+    item_seq = default_sequence
+    if "sequence_number" in raw_device_energy:
+        item_seq, seq_err = parse_sequence_number(
+            raw_device_energy.get("sequence_number")
+        )
+        if seq_err is not None:
+            return None, seq_err
+
+    metrics_only = {}
+    meta_keys = {"timestamp", "meter_generation", "sequence_number"}
+    for key, val in raw_device_energy.items():
+        if key not in meta_keys:
+            metrics_only[key] = val
+
+    cleaned_metrics, err = validate_numeric_sensor_dict(
+        metrics_only,
+        ALLOWED_DEVICE_ENERGY_FIELDS,
+    )
+    if err is not None:
+        return None, err
+
+    return {
+        "data": cleaned_metrics,
+        "timestamp": item_ts,
+        "meter_generation": item_gen,
+        "sequence_number": item_seq,
+    }, None
+
+
+def validate_channel_readings_payload(
+    device,
+    raw_items,
+    default_timestamp,
+    default_generation,
+    default_sequence,
+    legacy_mode=False,
+):
+    """
+    Validate channel telemetry items for both the new 'channels' format and
+    the legacy 'readings' format before updating PostgreSQL.
+    """
+    if raw_items is None:
+        return [], None
+
+    if not isinstance(raw_items, list):
+        return None, "channels/readings must be a list."
+
+    prepared = []
+    meta_keys = {
+        "channel_id",
+        "timestamp",
+        "meter_generation",
+        "sequence_number",
+        "data",
+    }
+
+    for item in raw_items:
         if not isinstance(item, dict):
-            return None, "Every reading must be an object."
+            return None, "Every channel reading must be an object."
 
         channel_id = item.get("channel_id")
-        data = item.get("data")
-        raw_timestamp = item.get("timestamp")
-
-        if not channel_id or not isinstance(data, dict):
-            return None, "Each reading needs channel_id and data."
-
-        if not data:
-            return None, "Reading data cannot be empty."
-
-        for field_name in data:
-            if field_name not in ALLOWED_SENSOR_FIELDS:
-                return None, "Unknown sensor field provided."
-
-        parsed_timestamp, ts_error = parse_reading_timestamp(raw_timestamp)
-        if ts_error is not None:
-            return None, ts_error
+        if not channel_id or not isinstance(channel_id, str):
+            return None, "Each channel entry requires a valid channel_id."
 
         channel = DeviceChannel.objects.filter(
             device=device,
@@ -113,60 +245,56 @@ def validate_sensor_batch(device, readings):
         if channel is None:
             return None, f"Invalid or inactive channel: {channel_id}"
 
-        for field, value in data.items():
-            if value is None:
-                continue
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
-                return None, f"{field} must be numeric."
-            if not math.isfinite(value):
-                return None, f"{field} must be a finite number."
+        raw_ts = item.get("timestamp")
+        if raw_ts is not None:
+            parsed_ts, ts_err = parse_reading_timestamp(raw_ts)
+            if ts_err is not None:
+                return None, ts_err
+        else:
+            parsed_ts = default_timestamp
 
-        prepared.append((channel, data, parsed_timestamp))
+        if "meter_generation" in item:
+            item_gen, gen_err = parse_meter_generation(item.get("meter_generation"))
+            if gen_err is not None:
+                return None, gen_err
+        else:
+            item_gen = default_generation
+
+        if "sequence_number" in item:
+            item_seq, seq_err = parse_sequence_number(item.get("sequence_number"))
+            if seq_err is not None:
+                return None, seq_err
+        else:
+            item_seq = default_sequence
+
+        if legacy_mode or "data" in item:
+            raw_metrics = item.get("data")
+            if not isinstance(raw_metrics, dict) or not raw_metrics:
+                return None, "Each reading needs a non-empty data object."
+        else:
+            raw_metrics = {}
+            for key, val in item.items():
+                if key not in meta_keys:
+                    raw_metrics[key] = val
+
+        cleaned_metrics, metric_err = validate_numeric_sensor_dict(
+            raw_metrics,
+            ALLOWED_CHANNEL_SENSOR_FIELDS,
+        )
+        if metric_err is not None:
+            return None, metric_err
+
+        prepared.append(
+            {
+                "channel": channel,
+                "data": cleaned_metrics,
+                "timestamp": parsed_ts,
+                "meter_generation": item_gen,
+                "sequence_number": item_seq,
+            }
+        )
 
     return prepared, None
-
-
-def save_channel_reading(locked_channel, data, parsed_timestamp, customer):
-    """
-    Save one validated SensorReading, update energy summaries, and update live state.
-    Returns True if saved, or False if skipped as a duplicate timestamp.
-    """
-    if parsed_timestamp is not None:
-        already_exists = SensorReading.objects.filter(
-            channel=locked_channel,
-            timestamp=parsed_timestamp,
-        ).exists()
-        if already_exists:
-            return False
-
-    live_state, _ = ChannelLiveState.objects.select_for_update().get_or_create(
-        channel=locked_channel
-    )
-    previous_energy = get_previous_channel_energy(locked_channel, live_state)
-
-    if parsed_timestamp is not None:
-        reading = SensorReading.objects.create(
-            channel=locked_channel,
-            timestamp=parsed_timestamp,
-            **data,
-        )
-    else:
-        reading = SensorReading.objects.create(
-            channel=locked_channel,
-            **data,
-        )
-
-    new_energy = data.get("energy")
-    if new_energy is not None:
-        energy_delta = compute_cumulative_energy_delta(new_energy, previous_energy)
-        apply_consumer_energy_delta(customer, reading.timestamp, energy_delta)
-
-    for field, value in data.items():
-        if value is not None:
-            setattr(live_state, field, value)
-    live_state.save()
-
-    return True
 
 
 @api_view(["POST"])
@@ -174,67 +302,180 @@ def save_channel_reading(locked_channel, data, parsed_timestamp, customer):
 @permission_classes([AllowAny])
 def receive_sensor_data(request):
     device_id = request.data.get("device_id")
-    readings = request.data.get("readings")
-
-    if not device_id or not isinstance(readings, list) or not readings:
+    if not device_id or not isinstance(device_id, str):
         return Response(
-            {"error": "device_id and a non-empty readings list are required."},
+            {"error": "device_id is required."},
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    device = Device.objects.filter(device_id=device_id).first()
+    device = authenticate_device(request, device_id)
     if device is None:
         return Response(
-            {"error": "Device not found."},
-            status=status.HTTP_404_NOT_FOUND,
+            {"error": "Invalid device credentials or revoked device."},
+            status=status.HTTP_401_UNAUTHORIZED,
         )
 
-    prepared_readings, validation_error = validate_sensor_batch(device, readings)
-    if validation_error is not None:
+    raw_device_energy = request.data.get("device_energy")
+    raw_channels = request.data.get("channels")
+    raw_legacy_readings = request.data.get("readings")
+
+    if raw_device_energy is None and raw_channels is None and raw_legacy_readings is None:
         return Response(
-            {"error": validation_error},
+            {
+                "error": (
+                    "Provide device_energy, channels, or readings in the request payload."
+                )
+            },
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    saved_count = 0
-    touched_channels = {}
+    top_ts, ts_err = parse_reading_timestamp(request.data.get("timestamp"))
+    if ts_err is not None:
+        return Response({"error": ts_err}, status=status.HTTP_400_BAD_REQUEST)
+
+    top_gen, gen_err = parse_meter_generation(request.data.get("meter_generation"))
+    if gen_err is not None:
+        return Response({"error": gen_err}, status=status.HTTP_400_BAD_REQUEST)
+
+    top_seq, seq_err = parse_sequence_number(request.data.get("sequence_number"))
+    if seq_err is not None:
+        return Response({"error": seq_err}, status=status.HTTP_400_BAD_REQUEST)
+
+    prepared_device, dev_err = validate_device_energy_payload(
+        raw_device_energy,
+        top_ts,
+        top_gen,
+        top_seq,
+    )
+    if dev_err is not None:
+        return Response({"error": dev_err}, status=status.HTTP_400_BAD_REQUEST)
+
+    prepared_channels, ch_err = validate_channel_readings_payload(
+        device,
+        raw_channels,
+        top_ts,
+        top_gen,
+        top_seq,
+        legacy_mode=False,
+    )
+    if ch_err is not None:
+        return Response({"error": ch_err}, status=status.HTTP_400_BAD_REQUEST)
+
+    prepared_legacy, leg_err = validate_channel_readings_payload(
+        device,
+        raw_legacy_readings,
+        top_ts,
+        top_gen,
+        top_seq,
+        legacy_mode=True,
+    )
+    if leg_err is not None:
+        return Response({"error": leg_err}, status=status.HTTP_400_BAD_REQUEST)
+
+    all_channel_updates = prepared_channels + prepared_legacy
+    if prepared_device is None and not all_channel_updates:
+        return Response(
+            {"error": "At least one device_energy or channel reading is required."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    device_energy_updated = False
+    channels_updated = 0
+    readings_saved = 0
+    rejected_updates = []
 
     with transaction.atomic():
-        # Lock touched channels so concurrent readings for the same channel run in order.
+        locked_device = Device.objects.select_for_update().get(pk=device.pk)
+
+        if prepared_device is not None:
+            device_live_state, _ = (
+                DeviceLiveState.objects.select_for_update().get_or_create(
+                    device=locked_device
+                )
+            )
+            was_updated, reason = sync_live_energy_state(
+                device_live_state,
+                prepared_device["data"],
+                reading_timestamp=prepared_device["timestamp"],
+                meter_generation=prepared_device["meter_generation"],
+                sequence_number=prepared_device["sequence_number"],
+            )
+            if was_updated:
+                device_energy_updated = True
+            else:
+                rejected_updates.append({"target": "device", "reason": reason})
+
         channel_ids = []
-        for channel, _, _ in prepared_readings:
-            if channel.id not in channel_ids:
-                channel_ids.append(channel.id)
+        for entry in all_channel_updates:
+            ch_pk = entry["channel"].id
+            if ch_pk not in channel_ids:
+                channel_ids.append(ch_pk)
 
         locked_channels = {}
-        for locked in DeviceChannel.objects.select_for_update().filter(id__in=channel_ids):
-            locked_channels[locked.id] = locked
+        if channel_ids:
+            for locked in DeviceChannel.objects.select_for_update().filter(id__in=channel_ids):
+                locked_channels[locked.id] = locked
 
-        for channel, data, parsed_timestamp in prepared_readings:
-            locked_channel = locked_channels[channel.id]
+        touched_channels = {}
+        for entry in all_channel_updates:
+            locked_channel = locked_channels[entry["channel"].id]
             touched_channels[locked_channel.id] = locked_channel
 
-            was_saved = save_channel_reading(
-                locked_channel,
-                data,
-                parsed_timestamp,
-                device.customer,
+            channel_live_state, _ = (
+                ChannelLiveState.objects.select_for_update().get_or_create(
+                    channel=locked_channel
+                )
             )
-            if was_saved:
-                saved_count += 1
+            was_updated, reason = sync_live_energy_state(
+                channel_live_state,
+                entry["data"],
+                reading_timestamp=entry["timestamp"],
+                meter_generation=entry["meter_generation"],
+                sequence_number=entry["sequence_number"],
+            )
+            if not was_updated:
+                rejected_updates.append(
+                    {"target": locked_channel.channel_id, "reason": reason}
+                )
+                continue
+
+            channels_updated += 1
+
+            reading_ts = entry["timestamp"]
+            if reading_ts is not None:
+                dup_sensor = SensorReading.objects.filter(
+                    channel=locked_channel,
+                    timestamp=reading_ts,
+                ).exists()
+                if not dup_sensor:
+                    SensorReading.objects.create(
+                        channel=locked_channel,
+                        timestamp=reading_ts,
+                        **entry["data"],
+                    )
+                    readings_saved += 1
+            else:
+                SensorReading.objects.create(
+                    channel=locked_channel,
+                    **entry["data"],
+                )
+                readings_saved += 1
 
         for locked_channel in touched_channels.values():
             trim_channel_readings(locked_channel)
 
-        device.status = Device.Status.ONLINE
-        device.last_seen_at = timezone.now()
-        device.save(update_fields=["status", "last_seen_at"])
+        locked_device.status = Device.Status.ONLINE
+        locked_device.last_seen_at = timezone.now()
+        locked_device.save(update_fields=["status", "last_seen_at"])
 
     return Response(
         {
             "success": True,
-            "message": "Sensor readings received successfully.",
-            "readings_saved": saved_count,
+            "message": "Energy readings synchronized successfully.",
+            "device_energy_updated": device_energy_updated,
+            "channels_updated": channels_updated,
+            "readings_saved": readings_saved,
+            "rejected_updates": rejected_updates,
         },
         status=status.HTTP_201_CREATED,
     )

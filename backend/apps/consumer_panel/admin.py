@@ -9,6 +9,7 @@ from .models import (
     Device,
     DeviceChannel,
     DeviceCommand,
+    DeviceLiveState,
     FaultEvent,
     MonthlyEnergySummary,
     SensorReading,
@@ -19,6 +20,7 @@ admin.site.register(DeviceChannel)
 admin.site.register(Appliance)
 admin.site.register(SensorReading)
 admin.site.register(ChannelLiveState)
+admin.site.register(DeviceLiveState)
 admin.site.register(ApplianceThreshold)
 admin.site.register(FaultEvent)
 admin.site.register(Alert)

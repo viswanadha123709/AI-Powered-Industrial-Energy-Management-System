@@ -17,26 +17,20 @@ import {
   fetchAppliances,
   fetchChannels,
   fetchCommands,
-  fetchDailyEnergySummaries,
+  fetchDeviceLiveStates,
   fetchDevices,
   fetchLiveStates,
-  fetchMonthlyEnergySummaries,
 } from '../services/consumerService';
 import type {
   Appliance,
   ChannelLiveState,
   CommandAction,
-  DailyEnergySummary,
   Device,
   DeviceChannel,
   DeviceCommand,
-  MonthlyEnergySummary,
+  DeviceLiveState,
 } from '../types/consumer';
-import {
-  formatDateTime,
-  formatMetric,
-  getLocalIsoDate,
-} from '../utils/formatters';
+import { formatDateTime, formatMetric } from '../utils/formatters';
 
 interface PendingToggleTarget {
   appliance: Appliance;
@@ -47,12 +41,11 @@ export function CustomerDashboard() {
   const [devices, setDevices] = useState<Device[]>([]);
   const [channels, setChannels] = useState<DeviceChannel[]>([]);
   const [appliances, setAppliances] = useState<Appliance[]>([]);
+  const [deviceLiveStates, setDeviceLiveStates] = useState<DeviceLiveState[]>([]);
   const [liveStates, setLiveStates] = useState<ChannelLiveState[]>([]);
   const [commands, setCommands] = useState<DeviceCommand[]>([]);
-  const [dailyEnergy, setDailyEnergy] = useState<DailyEnergySummary[]>([]);
-  const [monthlyEnergy, setMonthlyEnergy] = useState<MonthlyEnergySummary[]>([]);
 
-  const [selectedLiveChannelId, setSelectedLiveChannelId] = useState<number | ''>('');
+  const [selectedMainDeviceId, setSelectedMainDeviceId] = useState<number | ''>('');
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
@@ -77,10 +70,9 @@ export function CustomerDashboard() {
       fetchDevices(),
       fetchChannels(),
       fetchAppliances(),
+      fetchDeviceLiveStates(),
       fetchLiveStates(),
       fetchCommands(),
-      fetchDailyEnergySummaries(),
-      fetchMonthlyEnergySummaries(),
     ]);
 
     const nextErrors: string[] = [];
@@ -88,34 +80,31 @@ export function CustomerDashboard() {
       'Devices',
       'Channels',
       'Appliances',
-      'Live States',
+      'Main Connection Meters',
+      'Channel Live States',
       'Commands',
-      'Daily Energy',
-      'Monthly Energy',
     ];
 
     const [
       devicesRes,
       channelsRes,
       appliancesRes,
+      deviceLiveRes,
       liveRes,
       commandsRes,
-      dailyRes,
-      monthlyRes,
     ] = results;
 
-    if (devicesRes.status === 'fulfilled') setDevices(devicesRes.value);
-    if (channelsRes.status === 'fulfilled') setChannels(channelsRes.value);
-    if (appliancesRes.status === 'fulfilled') setAppliances(appliancesRes.value);
-    if (liveRes.status === 'fulfilled') {
-      setLiveStates(liveRes.value);
-      setSelectedLiveChannelId((prev) =>
-        prev === '' && liveRes.value.length > 0 ? liveRes.value[0].channel : prev
+    if (devicesRes.status === 'fulfilled') {
+      setDevices(devicesRes.value);
+      setSelectedMainDeviceId((prev) =>
+        prev === '' && devicesRes.value.length > 0 ? devicesRes.value[0].id : prev
       );
     }
+    if (channelsRes.status === 'fulfilled') setChannels(channelsRes.value);
+    if (appliancesRes.status === 'fulfilled') setAppliances(appliancesRes.value);
+    if (deviceLiveRes.status === 'fulfilled') setDeviceLiveStates(deviceLiveRes.value);
+    if (liveRes.status === 'fulfilled') setLiveStates(liveRes.value);
     if (commandsRes.status === 'fulfilled') setCommands(commandsRes.value);
-    if (dailyRes.status === 'fulfilled') setDailyEnergy(dailyRes.value);
-    if (monthlyRes.status === 'fulfilled') setMonthlyEnergy(monthlyRes.value);
 
     results.forEach((res, idx) => {
       if (res.status === 'rejected') {
@@ -133,17 +122,13 @@ export function CustomerDashboard() {
     void loadDashboard(false);
   }, [loadDashboard]);
 
-  // Poll backend while any device command is pending ESP32 acknowledgement.
   const hasPendingCommands = useMemo(
     () => commands.some((cmd) => cmd.status === 'pending'),
     [commands]
   );
 
   useEffect(() => {
-    if (!hasPendingCommands) {
-      return;
-    }
-
+    if (!hasPendingCommands) return;
     const timer = window.setInterval(async () => {
       try {
         const [freshCommands, freshAppliances, freshDevices] = await Promise.all([
@@ -170,6 +155,10 @@ export function CustomerDashboard() {
     () => new Map(channels.map((c) => [c.id, c])),
     [channels]
   );
+  const deviceLiveByDeviceId = useMemo(
+    () => new Map(deviceLiveStates.map((s) => [s.device, s])),
+    [deviceLiveStates]
+  );
   const liveByChannelId = useMemo(
     () => new Map(liveStates.map((s) => [s.channel, s])),
     [liveStates]
@@ -194,45 +183,40 @@ export function CustomerDashboard() {
     [devices]
   );
 
-  const currentTotalPower = useMemo(() => {
-    const values = liveStates
+  // Main connection cumulative energy summed strictly from DeviceLiveState (never channel sums).
+  const totalMainCumulativeEnergy = useMemo(() => {
+    const values = deviceLiveStates
+      .map((s) => s.energy)
+      .filter((v): v is number => v !== null && v !== undefined);
+    if (values.length === 0) return null;
+    return values.reduce((sum, v) => sum + v, 0);
+  }, [deviceLiveStates]);
+
+  const totalMainPower = useMemo(() => {
+    const values = deviceLiveStates
       .map((s) => s.power)
+      .filter((v): v is number => v !== null && v !== undefined);
+    if (values.length === 0) return null;
+    return values.reduce((sum, v) => sum + v, 0);
+  }, [deviceLiveStates]);
+
+  const totalApplianceCumulativeEnergy = useMemo(() => {
+    const values = liveStates
+      .map((s) => s.energy)
       .filter((v): v is number => v !== null && v !== undefined);
     if (values.length === 0) return null;
     return values.reduce((sum, v) => sum + v, 0);
   }, [liveStates]);
 
-  const todayEnergyKwh = useMemo(() => {
-    const todayIso = getLocalIsoDate();
-    const match = dailyEnergy.find((entry) => entry.date === todayIso);
-    return match ? match.total_energy : null;
-  }, [dailyEnergy]);
+  const selectedDevice = useMemo(() => {
+    if (devices.length === 0) return null;
+    if (selectedMainDeviceId === '') return devices[0];
+    return devices.find((d) => d.id === selectedMainDeviceId) || devices[0];
+  }, [devices, selectedMainDeviceId]);
 
-  const thisMonthEnergyKwh = useMemo(() => {
-    const now = new Date();
-    const month = now.getMonth() + 1;
-    const year = now.getFullYear();
-    const match = monthlyEnergy.find(
-      (entry) => entry.month === month && entry.year === year
-    );
-    return match ? match.total_energy : null;
-  }, [monthlyEnergy]);
-
-  const activeLiveState = useMemo(() => {
-    if (liveStates.length === 0) return null;
-    if (selectedLiveChannelId === '') return liveStates[0];
-    return (
-      liveStates.find((s) => s.channel === selectedLiveChannelId) ||
-      liveStates[0]
-    );
-  }, [liveStates, selectedLiveChannelId]);
-
-  const activeLiveChannel = activeLiveState
-    ? channelById.get(activeLiveState.channel)
-    : undefined;
-  const activeLiveDevice = activeLiveChannel
-    ? deviceById.get(activeLiveChannel.device)
-    : undefined;
+  const selectedMainLiveState = selectedDevice
+    ? deviceLiveByDeviceId.get(selectedDevice.id) ?? null
+    : null;
 
   const handleConfirmCommand = async () => {
     if (!confirmTarget) return;
@@ -272,8 +256,9 @@ export function CustomerDashboard() {
       <div className="page-actions-bar">
         <div>
           <p className="page-lead">
-            Monitor connected ESP32 hardware, live sensor telemetry, and
-            appliance control status.
+            Two-level live energy monitoring: main home/device connection
+            meters and individual appliance meters maintained by your ESP32
+            hardware.
           </p>
         </div>
         <div className="btn-row">
@@ -311,10 +296,11 @@ export function CustomerDashboard() {
       <section className="stats-grid" aria-label="Energy overview">
         <article className="stat-card">
           <span className="stat-label">Connected Devices</span>
-          <strong className="stat-value">{onlineDevicesCount}</strong>
+          <strong className="stat-value">
+            {onlineDevicesCount} / {devices.length}
+          </strong>
           <span className="stat-sub">
-            {devices.length} total registered ESP32 device
-            {devices.length === 1 ? '' : 's'}
+            Online ESP32 controllers
           </span>
         </article>
 
@@ -328,79 +314,73 @@ export function CustomerDashboard() {
         </article>
 
         <article className="stat-card">
-          <span className="stat-label">Current Power</span>
+          <span className="stat-label">Main Home Cumulative Energy</span>
           <strong className="stat-value">
-            {currentTotalPower !== null ? formatMetric(currentTotalPower, 'W') : '—'}
-          </strong>
-          <span className="stat-sub">
-            {liveStates.length > 0
-              ? `Summed from ${liveStates.length} live channel${
-                  liveStates.length === 1 ? '' : 's'
-                }`
-              : 'No live readings received yet'}
-          </span>
-        </article>
-
-        <article className="stat-card">
-          <span className="stat-label">Today&apos;s Energy</span>
-          <strong className="stat-value">
-            {todayEnergyKwh !== null ? formatMetric(todayEnergyKwh, 'kWh') : '—'}
-          </strong>
-          <span className="stat-sub">
-            {todayEnergyKwh !== null
-              ? 'From DailyEnergySummary'
-              : 'No energy data recorded today'}
-          </span>
-        </article>
-
-        <article className="stat-card">
-          <span className="stat-label">This Month&apos;s Energy</span>
-          <strong className="stat-value">
-            {thisMonthEnergyKwh !== null
-              ? formatMetric(thisMonthEnergyKwh, 'kWh')
+            {totalMainCumulativeEnergy !== null
+              ? formatMetric(totalMainCumulativeEnergy, 'kWh', 3)
               : '—'}
           </strong>
           <span className="stat-sub">
-            {thisMonthEnergyKwh !== null
-              ? 'From MonthlyEnergySummary'
-              : 'No monthly summary recorded yet'}
+            Hardware main-meter cumulative kWh
           </span>
         </article>
 
         <article className="stat-card">
-          <span className="stat-label">Estimated Electricity Bill</span>
-          <strong className="stat-value">Not Available</strong>
+          <span className="stat-label">Main Connection Power</span>
+          <strong className="stat-value">
+            {totalMainPower !== null ? formatMetric(totalMainPower, 'W') : '—'}
+          </strong>
           <span className="stat-sub">
-            Tariff / bill estimation API not yet implemented
+            Live main meter load
+          </span>
+        </article>
+
+        <article className="stat-card">
+          <span className="stat-label">Monitored Appliances Cumulative</span>
+          <strong className="stat-value">
+            {totalApplianceCumulativeEnergy !== null
+              ? formatMetric(totalApplianceCumulativeEnergy, 'kWh', 3)
+              : '—'}
+          </strong>
+          <span className="stat-sub">
+            Independent sub-meter cumulative kWh
+          </span>
+        </article>
+
+        <article className="stat-card">
+          <span className="stat-label">Cumulative Comparison</span>
+          <strong className="stat-value">Two-Level Sync</strong>
+          <span className="stat-sub">
+            <Link to="/customer/analytics" className="text-link">
+              View Main vs. Appliance Meters
+            </Link>
           </span>
         </article>
       </section>
 
-      {/* Live Monitoring Summary */}
-      <section className="panel-card" aria-label="Live sensor telemetry">
+      {/* Main Home / Device Connection Section */}
+      <section className="panel-card" aria-label="Main Home Connection">
         <div className="panel-card-header">
           <div>
-            <h2 className="panel-card-title">Live Monitoring</h2>
+            <h2 className="panel-card-title">Main Home / Device Connection</h2>
             <p className="panel-card-subtitle">
-              Latest sensor telemetry reported by ESP32 channels.
+              Cumulative energy and electrical parameters from your main meter
+              (independent of appliance sub-meters).
             </p>
           </div>
           <div className="btn-row">
-            {liveStates.length > 0 && (
+            {devices.length > 0 && (
               <select
                 className="form-select"
-                aria-label="Select channel for live telemetry"
-                value={activeLiveState?.channel ?? ''}
-                onChange={(e) => setSelectedLiveChannelId(Number(e.target.value))}
+                aria-label="Select main device"
+                value={selectedDevice?.id ?? ''}
+                onChange={(e) => setSelectedMainDeviceId(Number(e.target.value))}
               >
-                {liveStates.map((state) => {
-                  const ch = channelById.get(state.channel);
-                  return (
-                    <option key={state.channel} value={state.channel}>
-                      {ch ? `${ch.name} (${ch.channel_id})` : `Channel #${state.channel}`}
-                    </option>
-                  );
-                })}
+                {devices.map((dev) => (
+                  <option key={dev.id} value={dev.id}>
+                    {dev.name} ({dev.device_id})
+                  </option>
+                ))}
               </select>
             )}
             <Link to="/customer/live" className="btn btn-secondary btn-sm">
@@ -409,10 +389,10 @@ export function CustomerDashboard() {
           </div>
         </div>
 
-        {!activeLiveState ? (
+        {!selectedDevice ? (
           <div className="empty-state compact">
-            No live sensor readings available yet. Connect an ESP32 device and
-            post readings to see live telemetry.
+            No ESP32 devices registered yet. Register a device to monitor your
+            main connection.
           </div>
         ) : (
           <>
@@ -420,85 +400,112 @@ export function CustomerDashboard() {
               <div className="live-meta-item">
                 <span className="meta-label">Device</span>
                 <span className="meta-inline">
-                  {activeLiveDevice
-                    ? `${activeLiveDevice.name} (${activeLiveDevice.device_id})`
-                    : 'Unknown Device'}
-                  {activeLiveDevice && (
-                    <StatusBadge
-                      label={activeLiveDevice.status.toUpperCase()}
-                      tone={deviceStatusTone(activeLiveDevice.status)}
-                    />
-                  )}
+                  {selectedDevice.name} ({selectedDevice.device_id})
+                  <StatusBadge
+                    label={selectedDevice.status.toUpperCase()}
+                    tone={deviceStatusTone(selectedDevice.status)}
+                  />
                 </span>
               </div>
               <div className="live-meta-item">
-                <span className="meta-label">Risk Status</span>
-                <StatusBadge
-                  label={activeLiveState.risk_status.toUpperCase()}
-                  tone={riskStatusTone(activeLiveState.risk_status)}
-                />
+                <span className="meta-label">Industry Approval &amp; Supply</span>
+                <span className="meta-inline">
+                  <StatusBadge
+                    label={(selectedDevice.approval_status || 'pending').toUpperCase()}
+                    tone={approvalStatusTone(selectedDevice.approval_status || 'pending')}
+                  />
+                  <StatusBadge
+                    label={
+                      selectedDevice.supply_enabled === false
+                        ? 'SUPPLY DISABLED'
+                        : 'SUPPLY ENABLED'
+                    }
+                    tone={supplyStatusTone(selectedDevice.supply_enabled !== false)}
+                  />
+                </span>
               </div>
               <div className="live-meta-item">
-                <span className="meta-label">Last Updated</span>
-                <span>{formatDateTime(activeLiveState.updated_at)}</span>
+                <span className="meta-label">Last Synchronization</span>
+                <span>
+                  {formatDateTime(
+                    selectedMainLiveState?.updated_at ??
+                      selectedDevice.last_seen_at
+                  )}
+                </span>
               </div>
             </div>
 
-            <div className="telemetry-grid">
-              <div className="telemetry-tile">
-                <span className="telemetry-label">Voltage</span>
-                <strong className="telemetry-value">
-                  {formatMetric(activeLiveState.voltage, 'V')}
-                </strong>
+            {!selectedMainLiveState ? (
+              <div className="empty-state compact">
+                No main-connection readings synchronized yet for{' '}
+                <strong>{selectedDevice.device_id}</strong>.
               </div>
-              <div className="telemetry-tile">
-                <span className="telemetry-label">Current</span>
-                <strong className="telemetry-value">
-                  {formatMetric(activeLiveState.current, 'A')}
-                </strong>
+            ) : (
+              <div className="telemetry-grid">
+                <div className="telemetry-tile">
+                  <span className="telemetry-label">Total Cumulative Energy</span>
+                  <strong className="telemetry-value">
+                    {formatMetric(selectedMainLiveState.energy, 'kWh', 3)}
+                  </strong>
+                </div>
+                <div className="telemetry-tile">
+                  <span className="telemetry-label">Voltage</span>
+                  <strong className="telemetry-value">
+                    {formatMetric(selectedMainLiveState.voltage, 'V')}
+                  </strong>
+                </div>
+                <div className="telemetry-tile">
+                  <span className="telemetry-label">Current</span>
+                  <strong className="telemetry-value">
+                    {formatMetric(selectedMainLiveState.current, 'A')}
+                  </strong>
+                </div>
+                <div className="telemetry-tile">
+                  <span className="telemetry-label">Power</span>
+                  <strong className="telemetry-value">
+                    {formatMetric(selectedMainLiveState.power, 'W')}
+                  </strong>
+                </div>
+                <div className="telemetry-tile">
+                  <span className="telemetry-label">Power Factor</span>
+                  <strong className="telemetry-value">
+                    {formatMetric(selectedMainLiveState.power_factor, '')}
+                  </strong>
+                </div>
+                <div className="telemetry-tile">
+                  <span className="telemetry-label">Meter Generation</span>
+                  <strong className="telemetry-value">
+                    {selectedMainLiveState.meter_generation}
+                  </strong>
+                </div>
+                <div className="telemetry-tile">
+                  <span className="telemetry-label">Last Reading Time</span>
+                  <strong className="telemetry-value">
+                    {formatDateTime(selectedMainLiveState.last_reading_at)}
+                  </strong>
+                </div>
+                <div className="telemetry-tile">
+                  <span className="telemetry-label">Last Synced</span>
+                  <strong className="telemetry-value">
+                    {formatDateTime(selectedMainLiveState.updated_at)}
+                  </strong>
+                </div>
               </div>
-              <div className="telemetry-tile">
-                <span className="telemetry-label">Power</span>
-                <strong className="telemetry-value">
-                  {formatMetric(activeLiveState.power, 'W')}
-                </strong>
-              </div>
-              <div className="telemetry-tile">
-                <span className="telemetry-label">Temperature</span>
-                <strong className="telemetry-value">
-                  {formatMetric(activeLiveState.temperature, '°C', 1)}
-                </strong>
-              </div>
-              <div className="telemetry-tile">
-                <span className="telemetry-label">Energy</span>
-                <strong className="telemetry-value">
-                  {formatMetric(activeLiveState.energy, 'kWh', 3)}
-                </strong>
-              </div>
-              <div className="telemetry-tile">
-                <span className="telemetry-label">Frequency</span>
-                <strong className="telemetry-value">
-                  {formatMetric(activeLiveState.frequency, 'Hz')}
-                </strong>
-              </div>
-              <div className="telemetry-tile">
-                <span className="telemetry-label">Power Factor</span>
-                <strong className="telemetry-value">
-                  {formatMetric(activeLiveState.power_factor, '')}
-                </strong>
-              </div>
-            </div>
+            )}
           </>
         )}
       </section>
 
-      {/* Appliance Monitoring */}
+      {/* Individual Appliance Monitoring */}
       <section className="panel-card" aria-label="Appliance monitoring">
         <div className="panel-card-header">
           <div>
-            <h2 className="panel-card-title">Appliance Monitoring &amp; Control</h2>
+            <h2 className="panel-card-title">
+              Individual Appliances &amp; Cumulative Energy
+            </h2>
             <p className="panel-card-subtitle">
-              Commands wait for ESP32 acknowledgement before power status changes.
+              Cumulative energy (kWh) per appliance channel. Commands wait for
+              ESP32 acknowledgement before power status changes.
             </p>
           </div>
           <Link to="/customer/appliances" className="btn btn-secondary btn-sm">
@@ -520,10 +527,9 @@ export function CustomerDashboard() {
                 <tr>
                   <th>Appliance</th>
                   <th>ESP32 Device</th>
-                  <th>Channel</th>
-                  <th>Rated Power</th>
                   <th>Power Status</th>
-                  <th>Latest Readings</th>
+                  <th>Cumulative Energy</th>
+                  <th>Live Electrical Readings</th>
                   <th>Risk</th>
                   <th>Control</th>
                 </tr>
@@ -554,8 +560,7 @@ export function CustomerDashboard() {
                       <td>
                         <div className="cell-primary">{appliance.name}</div>
                         <div className="cell-secondary">
-                          {appliance.appliance_type} ·{' '}
-                          {appliance.is_controllable ? 'Controllable' : 'Monitor Only'}
+                          {appliance.appliance_type} · {channel?.channel_id || '—'}
                         </div>
                       </td>
                       <td>
@@ -577,13 +582,6 @@ export function CustomerDashboard() {
                         )}
                       </td>
                       <td>
-                        <div className="cell-primary">
-                          {channel?.name || `Channel #${appliance.channel}`}
-                        </div>
-                        <div className="cell-mono">{channel?.channel_id || '—'}</div>
-                      </td>
-                      <td>{formatMetric(appliance.rated_power, 'W', 0)}</td>
-                      <td>
                         <div className="stack-xs">
                           <StatusBadge
                             label={appliance.power_status.toUpperCase()}
@@ -591,7 +589,7 @@ export function CustomerDashboard() {
                           />
                           {latestCmd && (
                             <span className="cell-secondary">
-                              Last cmd ({latestCmd.command.toUpperCase()}):{' '}
+                              Cmd ({latestCmd.command.toUpperCase()}):{' '}
                               <StatusBadge
                                 label={latestCmd.status.toUpperCase()}
                                 tone={commandStatusTone(latestCmd.status)}
@@ -601,13 +599,22 @@ export function CustomerDashboard() {
                         </div>
                       </td>
                       <td>
+                        <strong>
+                          {live ? formatMetric(live.energy, 'kWh', 3) : '—'}
+                        </strong>
+                        <div className="cell-secondary">
+                          {live?.meter_generation || 'Cumulative meter'}
+                        </div>
+                      </td>
+                      <td>
                         {live ? (
                           <div className="cell-secondary">
-                            {formatMetric(live.power, 'W', 1)} ·{' '}
                             {formatMetric(live.voltage, 'V', 1)} ·{' '}
-                            {formatMetric(live.current, 'A', 2)}
+                            {formatMetric(live.current, 'A', 2)} ·{' '}
+                            {formatMetric(live.power, 'W', 1)}
                             <br />
-                            Temp: {formatMetric(live.temperature, '°C', 1)}
+                            Temp: {formatMetric(live.temperature, '°C', 1)} · PF:{' '}
+                            {formatMetric(live.power_factor, '')}
                           </div>
                         ) : (
                           <span className="cell-secondary">No readings yet</span>

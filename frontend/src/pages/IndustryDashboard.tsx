@@ -312,10 +312,10 @@ export function IndustryDashboard() {
                   <th>Device</th>
                   <th>Associated Consumer</th>
                   <th>Connection</th>
-                  <th>Approval</th>
-                  <th>Supply</th>
+                  <th>Approval &amp; Supply</th>
+                  <th>Main Cumulative kWh</th>
                   <th>Live Telemetry</th>
-                  <th>Latest Command</th>
+                  <th>Last Sync / Command</th>
                   <th>Industry Actions</th>
                 </tr>
               </thead>
@@ -356,15 +356,13 @@ export function IndustryDashboard() {
                         </div>
                       </td>
                       <td>
-                        <StatusBadge
-                          label={device.approval_status.toUpperCase()}
-                          tone={approvalStatusTone(device.approval_status)}
-                        />
-                      </td>
-                      <td>
                         <div className="stack-xs">
                           <StatusBadge
-                            label={device.supply_enabled ? 'ENABLED' : 'DISABLED'}
+                            label={device.approval_status.toUpperCase()}
+                            tone={approvalStatusTone(device.approval_status)}
+                          />
+                          <StatusBadge
+                            label={device.supply_enabled ? 'SUPPLY ON' : 'SUPPLY OFF'}
                             tone={supplyStatusTone(device.supply_enabled)}
                           />
                           <StatusBadge
@@ -374,32 +372,58 @@ export function IndustryDashboard() {
                         </div>
                       </td>
                       <td>
-                        {device.latest_reading ? (
+                        <strong>
+                          {device.main_live_state
+                            ? formatMetric(device.main_live_state.energy, 'kWh', 3)
+                            : '—'}
+                        </strong>
+                        <div className="cell-secondary">
+                          Channels sum:{' '}
+                          {device.total_channel_energy !== null
+                            ? formatMetric(device.total_channel_energy, 'kWh', 3)
+                            : '—'}
+                        </div>
+                      </td>
+                      <td>
+                        {device.main_live_state ? (
+                          <div className="cell-secondary">
+                            {formatMetric(device.main_live_state.voltage, 'V', 1)}{' '}
+                            · {formatMetric(device.main_live_state.current, 'A', 2)}{' '}
+                            · {formatMetric(device.main_live_state.power, 'W', 1)}
+                            <br />
+                            PF: {formatMetric(device.main_live_state.power_factor, '')}
+                          </div>
+                        ) : device.latest_reading ? (
                           <div className="cell-secondary">
                             {formatMetric(device.latest_reading.voltage, 'V', 1)}{' '}
                             · {formatMetric(device.latest_reading.current, 'A', 2)}{' '}
                             · {formatMetric(device.latest_reading.power, 'W', 1)}
-                            <br />
-                            {formatMetric(device.latest_reading.energy, 'kWh', 3)}
                           </div>
                         ) : (
                           <span className="cell-secondary">No readings yet</span>
                         )}
                       </td>
                       <td>
-                        {cmd ? (
-                          <div className="stack-xs">
+                        <div className="stack-xs">
+                          <span className="cell-secondary">
+                            Sync:{' '}
+                            {formatDateTime(
+                              device.main_live_state?.updated_at ??
+                                device.last_seen_at
+                            )}
+                          </span>
+                          {cmd ? (
                             <span className="cell-secondary">
-                              {cmd.command === 'off' ? 'STOP' : 'RESTORE'}
+                              {cmd.command === 'off' ? 'STOP' : 'RESTORE'}:{' '}
+                              <StatusBadge
+                                label={cmd.status.toUpperCase()}
+                                tone={commandStatusTone(cmd.status)}
+                              />
                             </span>
-                            <StatusBadge
-                              label={cmd.status.toUpperCase()}
-                              tone={commandStatusTone(cmd.status)}
-                            />
-                          </div>
-                        ) : (
-                          <span className="cell-secondary">None</span>
-                        )}
+                          ) : (
+                            <span className="cell-secondary">No commands</span>
+                          )}
+                        </div>
                       </td>
                       <td>
                         <div className="btn-row">

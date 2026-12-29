@@ -1,77 +1,96 @@
 from django.utils import timezone
 
 from .models import (
-    ChannelLiveState,
-    DailyEnergySummary,
     Device,
     DeviceCommand,
-    MonthlyEnergySummary,
     SensorReading,
 )
 
-# Keep only the latest 60 raw readings per channel to avoid unbounded table growth.
+# Keep only the latest 60 raw readings per channel for recent telemetry inspection.
 CONSUMER_READING_WINDOW_SIZE = 60
+DEFAULT_METER_GENERATION = "generation_1"
 
 
-def compute_cumulative_energy_delta(new_energy, previous_energy):
+def sync_live_energy_state(
+    live_state,
+    sensor_data,
+    reading_timestamp=None,
+    meter_generation=None,
+    sequence_number=None,
+):
     """
-    Calculate newly consumed energy (kWh) from a cumulative meter reading.
+    Synchronize cumulative energy and electrical parameters onto a DeviceLiveState
+    or ChannelLiveState row (must be called inside transaction.atomic() with select_for_update()).
 
-    - If this is the first reading (previous_energy is None), return new_energy.
-    - If new_energy >= previous_energy, return the difference (0 if duplicate).
-    - If new_energy < previous_energy, the device counter reset after a reboot,
-      so treat new_energy as the energy consumed since the reset.
+    Returns (was_updated: bool, reason: str).
     """
-    if new_energy is None or new_energy < 0:
-        return 0.0
-
-    if previous_energy is None:
-        return float(new_energy)
-
-    if new_energy >= previous_energy:
-        return float(new_energy - previous_energy)
-
-    return float(new_energy)
-
-
-def get_previous_channel_energy(channel, live_state):
-    """Return the most recent cumulative energy stored for a channel."""
-    if live_state is not None and live_state.energy is not None:
-        return live_state.energy
-
-    latest_reading = (
-        SensorReading.objects.filter(channel=channel, energy__isnull=False)
-        .order_by("-timestamp", "-id")
-        .first()
+    incoming_generation = (meter_generation or "").strip() or (
+        live_state.meter_generation or DEFAULT_METER_GENERATION
     )
-    if latest_reading is not None:
-        return latest_reading.energy
-    return None
+    stored_generation = live_state.meter_generation or DEFAULT_METER_GENERATION
+    new_energy = sensor_data.get("energy")
 
+    # Reject negative energy defensively even if caller skipped upstream validation.
+    if new_energy is not None and new_energy < 0:
+        return False, "invalid_negative_energy"
 
-def apply_consumer_energy_delta(customer, reading_timestamp, energy_delta):
-    """Add energy_delta to the customer's daily and monthly summary rows."""
-    if energy_delta <= 0:
-        return
+    is_meter_reset = incoming_generation != stored_generation
 
-    local_date = timezone.localdate(reading_timestamp)
+    if is_meter_reset:
+        # An older timestamp from before the last accepted reading cannot trigger a reset.
+        if (
+            reading_timestamp is not None
+            and live_state.last_reading_at is not None
+            and reading_timestamp < live_state.last_reading_at
+        ):
+            return False, "out_of_order_pre_reset"
 
-    daily, _ = DailyEnergySummary.objects.select_for_update().get_or_create(
-        customer=customer,
-        date=local_date,
-        defaults={"total_energy": 0.0},
-    )
-    daily.total_energy = round(daily.total_energy + energy_delta, 6)
-    daily.save(update_fields=["total_energy", "updated_at"])
+        live_state.meter_generation = incoming_generation
+        # Sequence numbers may legitimately restart at 0 or 1 when meter generation resets.
+        live_state.last_sequence_number = sequence_number
+        live_state.last_reading_at = reading_timestamp or timezone.now()
+        reason = "meter_reset_accepted"
+    else:
+        # Same meter generation: enforce sequence order, timestamp order, and monotonic energy.
+        if (
+            sequence_number is not None
+            and live_state.last_sequence_number is not None
+        ):
+            if sequence_number == live_state.last_sequence_number:
+                return False, "duplicate_sequence"
+            if sequence_number < live_state.last_sequence_number:
+                return False, "out_of_order_sequence"
 
-    monthly, _ = MonthlyEnergySummary.objects.select_for_update().get_or_create(
-        customer=customer,
-        month=local_date.month,
-        year=local_date.year,
-        defaults={"total_energy": 0.0},
-    )
-    monthly.total_energy = round(monthly.total_energy + energy_delta, 6)
-    monthly.save(update_fields=["total_energy", "updated_at"])
+        if (
+            reading_timestamp is not None
+            and live_state.last_reading_at is not None
+        ):
+            if reading_timestamp < live_state.last_reading_at:
+                return False, "out_of_order_timestamp"
+            if reading_timestamp == live_state.last_reading_at and (
+                new_energy is None or new_energy == live_state.energy
+            ):
+                return False, "duplicate_timestamp"
+
+        # Never silently decrease cumulative energy within the same meter generation.
+        if (
+            new_energy is not None
+            and live_state.energy is not None
+            and new_energy < live_state.energy
+        ):
+            return False, "stale_lower_energy"
+
+        if sequence_number is not None:
+            live_state.last_sequence_number = sequence_number
+        live_state.last_reading_at = reading_timestamp or timezone.now()
+        reason = "updated"
+
+    for field_name, value in sensor_data.items():
+        if value is not None:
+            setattr(live_state, field_name, value)
+
+    live_state.save()
+    return True, reason
 
 
 def trim_channel_readings(channel, keep_limit=CONSUMER_READING_WINDOW_SIZE):
